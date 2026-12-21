@@ -1,0 +1,12 @@
+node_modules/
+.research/
+dist/
+*.zip
+.local-rates.json
+/dist
+*.log
+.DS_Store
+.env
+.env.*
+local-rates.json
+*.local.md

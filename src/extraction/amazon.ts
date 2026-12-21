@@ -1,0 +1,413 @@
+// Serialized by chrome.scripting. Keep all helpers inside the function.
+export function extract(doc: Document = document) {
+  const url = new URL(doc.URL);
+  const suffix = url.hostname.match(
+    /^(?:www\.|smile\.)?amazon\.(com|co\.uk|de|it|es|fr)$/,
+  )?.[1];
+  const path = url.pathname
+    .match(
+      /\/(?:dp|gp\/product|gp\/aw\/d|product)\/([a-z0-9]{10})(?:\/|$)/i,
+    )?.[1]
+    .toUpperCase();
+  if (!suffix || !path || url.protocol !== "https:") return null;
+  const market =
+    ({ com: "US", "co.uk": "UK" } as Record<string, string>)[suffix] ||
+    suffix.toUpperCase();
+  const currency = market === "US" ? "USD" : market === "UK" ? "GBP" : "EUR";
+  const q = (s: string) => doc.querySelector(s);
+  const clean = (s?: string | null) =>
+    (s || "")
+      .replace(/[\u200e\u200f\u202a-\u202e]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const txt = (s: string) => {
+    const el = q(s);
+    if (!el) return "";
+    if (!el.querySelector("style,script")) return clean(el.textContent);
+    const copy = el.cloneNode(true) as Element;
+    copy.querySelectorAll("style,script").forEach((node) => node.remove());
+    return clean(copy.textContent);
+  };
+  const id = (s?: string | null) =>
+    s && /^[A-Z0-9]{10}$/i.test(s) ? s.toUpperCase() : "";
+  const current =
+    id(doc.querySelector<HTMLInputElement>("#ASIN")?.value) ||
+    id(
+      doc.querySelector<HTMLInputElement>(
+        "#addToCart input[name=ASIN],#buybox input[name=ASIN]",
+      )?.value,
+    );
+  const asin = current || path;
+  const source: Record<string, string> = {
+    asin: current ? "购买框 ASIN" : "地址",
+    market: "域名",
+    currency: "站点币种",
+  };
+  let title = txt("#productTitle,#title_feature_div h1,h1[itemprop=name]");
+  let image =
+    q("#landingImage,#imgBlkFront,#main-image")?.getAttribute("src") || "";
+  let category = txt(
+    "#wayfinding-breadcrumbs_feature_div,#wayfinding-breadcrumbs_container",
+  );
+  const crumbs = Array.from(
+    doc.querySelectorAll(
+      "#wayfinding-breadcrumbs_feature_div a,#wayfinding-breadcrumbs_container a",
+    ),
+  )
+    .map((a) => clean(a.textContent))
+    .filter(Boolean);
+  if (crumbs.length > 1) category = crumbs.join("›");
+  let price: number | undefined, structured: number | undefined;
+  const notes: string[] = [];
+  const amount = (s: string) => {
+    if (!/^\$\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)) return;
+    const v = Number(s.replace(/[$,\s]/g, ""));
+    return v > 0 ? v : undefined;
+  };
+  for (const tag of doc.querySelectorAll(
+    'script[type="application/ld+json"]',
+  )) {
+    try {
+      const data = JSON.parse(tag.textContent || "");
+      for (const p of [data["@graph"] || data].flat()) {
+        if (
+          !category &&
+          p?.["@type"] === "BreadcrumbList" &&
+          Array.isArray(p.itemListElement)
+        ) {
+          const items = p.itemListElement.map(
+            (v: { name?: string; item?: { name?: string } }) =>
+              v?.name ?? v?.item?.name,
+          );
+          if (
+            items.length > 1 &&
+            items.every((s: unknown) => typeof s === "string" && s.length > 0)
+          ) {
+            category = items.join("›");
+            source.category = "JSON-LD · 导航分类";
+          }
+        }
+        if (p?.["@type"] !== "Product" || id(p.asin || p.sku) !== asin)
+          continue;
+        const offer = Array.isArray(p.offers)
+          ? p.offers.length === 1
+            ? p.offers[0]
+            : null
+          : p.offers;
+        if (
+          offer?.["@type"] === "Offer" &&
+          offer.priceCurrency === "USD" &&
+          /InStock$/.test(offer.availability)
+        )
+          structured = amount("$" + offer.price);
+        if (typeof p.name === "string") {
+          title = p.name;
+          source.title = "JSON-LD";
+        }
+        if (typeof p.category === "string" && !category) {
+          category = p.category;
+          source.category = "JSON-LD";
+        }
+        const img = [p.image].flat()[0];
+        if (!image && typeof img === "string") {
+          image = img;
+          source.image = "JSON-LD";
+        }
+      }
+    } catch {}
+  }
+  const alt: Record<string, string> = {
+    优惠券: "#couponText,#couponFeature,.couponBadge",
+    订阅: "#sns-base-price .a-offscreen,#snsAccordionRowMiddle .a-price .a-offscreen,#sns-base-price",
+    会员: "#primeExclusivePricing_feature_div,#priceblock_primeprice",
+    划线: "#corePrice_feature_div .a-price[data-a-strike=true] .a-offscreen",
+    运费: "#mir-layout-DELIVERY_BLOCK-slot-PRIMARY_DELIVERY_MESSAGE_LARGE [data-csa-c-delivery-price]",
+  };
+  for (const [name, s] of Object.entries(alt)) {
+    const value =
+      name === "运费"
+        ? q(s)?.getAttribute("data-csa-c-delivery-price")
+        : txt(s);
+    if (value)
+      notes.push(
+        name +
+          " · " +
+          (name === "订阅"
+            ? value.match(/\$[0-9,]+(?:\.\d{2})?/)?.[0] || "请核实"
+            : value.slice(0, 75)),
+      );
+  }
+  const exclusive = !!txt(
+    "#primeExclusivePricing_feature_div,#priceblock_primeprice",
+  );
+  const block = txt("#availability");
+  // Storefront prices can be displayed in a different currency from the site's.
+  // Keep the visible DE quote separate from the numeric US calculation input.
+  let displayPrice: string | undefined;
+  if (
+    market === "DE" &&
+    !exclusive &&
+    !/unavailable|out of stock|nicht verfügbar|nicht auf lager/i.test(block)
+  ) {
+    const priceArea = txt(
+      "#corePrice_feature_div,#corePriceDisplay_desktop_feature_div",
+    );
+    if (
+      !/(?:[0-9€$])\s*(?:[-–—]|to|bis)\s*(?:[0-9€$]|USD|EUR)/i.test(priceArea)
+    ) {
+      for (const selector of [
+        "#price_inside_buybox",
+        "#corePrice_feature_div .apex-pricetopay-value .a-offscreen",
+        "#corePrice_feature_div .priceToPay .a-offscreen",
+        "#corePriceDisplay_desktop_feature_div .priceToPay .a-offscreen",
+        "#corePrice_feature_div .a-price .a-offscreen",
+      ]) {
+        const prices = Array.from(doc.querySelectorAll(selector))
+          .filter(
+            (el) =>
+              !el.closest(
+                'del,s,.a-text-price,[data-a-strike=true],.aok-hidden,[hidden],[id*=sns],[id*=primeExclusive],[id*=coupon],.pricePerUnit,.apex-priceperunit-value,[style*="display: none"]',
+              ),
+          )
+          .map((el) => clean(el.textContent))
+          .filter((v) =>
+            /^(?:(?:USD|EUR|€|\$)\s*\d[\d.,]*|\d[\d.,]*\s*(?:USD|EUR|€|\$))$/.test(
+              v,
+            ),
+          );
+        if (!prices.length) continue;
+        if (new Set(prices).size === 1) {
+          displayPrice = prices[0].replace(/^(USD|EUR)\s*/, "$1 ");
+          source.displayPrice = selector;
+        }
+        break;
+      }
+    }
+  }
+  const range = /\$[\d,.]+\s*(?:[-–—]|to)\s*\$/.test(
+    txt(
+      "#corePrice_feature_div,#corePriceDisplay_desktop_feature_div,#priceblock_ourprice,#price",
+    ),
+  );
+  if (range || /currently unavailable|out of stock/i.test(block))
+    notes.push("区间或无库存，请确认售价");
+  else if (market === "US") {
+    for (const sel of [
+      "#newBuyBoxPrice",
+      "#price_inside_buybox",
+      "#apex_offerDisplay_desktop .priceToPay .a-offscreen",
+      "#corePrice_feature_div .apex-pricetopay-value .a-offscreen",
+      "#corePrice_feature_div .priceToPay .a-offscreen",
+      "#corePriceDisplay_desktop_feature_div .a-price .a-offscreen",
+      "#priceblock_ourprice",
+      "#priceblock_dealprice",
+      "#corePrice_feature_div .a-price .a-offscreen",
+    ]) {
+      const candidates = Array.from(doc.querySelectorAll(sel)).filter(
+        (el) =>
+          !el.closest(
+            'del,s,.a-text-price,[data-a-strike=true],.aok-hidden,[hidden],[id*=sns],[id*=primeExclusive],[id*=coupon],.pricePerUnit,.apex-priceperunit-value,[style*="display: none"]',
+          ),
+      );
+      const values = [
+        ...new Set(
+          candidates.map((el) => amount(clean(el.textContent))).filter(Boolean),
+        ),
+      ];
+      if (values.length > 1) {
+        notes.push("多价冲突");
+        structured = undefined;
+        break;
+      }
+      if (values.length === 1) {
+        price = values[0];
+        source.price = sel;
+        break;
+      }
+    }
+    if (
+      exclusive &&
+      !source.price?.includes("buybox") &&
+      !source.price?.includes("BuyBox")
+    ) {
+      price = undefined;
+      notes.push("会员价待确认");
+    } else if (structured && (!price || price === structured)) {
+      price = structured;
+      source.price = "JSON-LD · 在售";
+    } else if (price && structured)
+      notes.push("结构化价格不一致，采用购买区，请核对");
+  }
+  const specs: Record<string, number> = {};
+  function weight(s: string) {
+    const m = s.match(
+      /(?:^|[;\s(])(\d+(?:\.\d+)?)\s*(pounds?|lbs?|ounces?|oz|kilograms?|kg|grams?|g)\b/i,
+    );
+    if (!m) return;
+    const u = m[2].toLowerCase();
+    return (
+      +m[1] *
+      (/^(p|l)/.test(u)
+        ? 0.45359237
+        : u.startsWith("o")
+          ? 0.028349523125
+          : u.startsWith("k")
+            ? 1
+            : 0.001)
+    );
+  }
+  function read(key: string, v: string, area: string) {
+    let k = clean(key)
+      .replace(/\s*:\s*$/, "")
+      .toLowerCase();
+    if (market === "DE") {
+      if (/^(verpackungsabmessungen|verpackungsmaße|paketabmessungen)$/.test(k))
+        k = "package dimensions";
+      if (/^(verpackungsgewicht|versandgewicht|paketgewicht)$/.test(k))
+        k = "package weight";
+      if (/^(produktabmessungen|artikelabmessungen)$/.test(k))
+        k = "product dimensions";
+      if (/^(artikelgewicht|produktgewicht)$/.test(k)) k = "item weight";
+      v = v
+        .replace(/(\d),(?=\d)/g, "$1.")
+        .replace(/\bkilogramm\b/gi, "kg")
+        .replace(/\bgramm\b/gi, "g")
+        .replace(/\b(?:zentimeter|centimetres)\b/gi, "cm");
+    }
+    const pkg =
+      /^(?:item )?(?:package|packaging|shipping) (?:dimensions(?: l ?x ?w ?x ?h)?|weight)$/.test(
+        k,
+      );
+    if (
+      !pkg &&
+      !/^(?:product|item) (?:dimensions(?: l ?x ?w ?x ?h)?|weight)$/.test(k)
+    )
+      return;
+    const put = (name: string, value?: number) => {
+      if (value && value > 0 && Number.isFinite(value) && !specs[name]) {
+        specs[name] = value;
+        source[name] = area + " · " + k;
+      }
+    };
+    if (k.includes("weight")) return put(pkg ? "kg" : "itemKg", weight(v));
+    const m = v.match(
+      /^(\d+(?:\.\d+)?)\s*(?:["″][LWH]?)?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:["″][LWH]?)?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(inches|inch|in\b|cm|centimeters|mm|["″])/i,
+    );
+    if (m)
+      ["l", "w", "h"].forEach((a, i) =>
+        put(
+          pkg ? a : "item" + a,
+          +m[i + 1] * (/^c/i.test(m[4]) ? 1 : /mm/i.test(m[4]) ? 0.1 : 2.54),
+        ),
+      );
+    if (v.includes(";")) put(pkg ? "kg" : "itemKg", weight(v.split(";")[1]));
+  }
+  for (const row of doc.querySelectorAll(
+    "#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_techSpec_section_1 tr,#productDetails_techSpec_section_2 tr,#productDetailsTable tr,#prodDetails tr,#technicalSpecifications_section_1 tr,#productOverview_feature_div tr",
+  )) {
+    const cells = row.querySelectorAll("th,td");
+    if (cells.length === 2)
+      read(clean(cells[0].textContent), clean(cells[1].textContent), "详情表");
+  }
+  for (const li of doc.querySelectorAll(
+    "#detailBullets_feature_div li,#detailBulletsWrapper_feature_div li,#detail-bullets li",
+  )) {
+    const [k, ...v] = clean(li.textContent).split(":");
+    read(k, v.join(":").trim(), "详情列表");
+  }
+  // Read only Amazon's own product details. Keep the department and each
+  // ranked subcategory separate. "See Top 100" links are not additional ranks.
+  const bsr: string[] = [];
+  if (market === "US") {
+    for (const node of doc.querySelectorAll(
+      "#SalesRank,#detailBulletsWrapper_feature_div li,#detailBullets_feature_div li,#detail-bullets li,#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_techSpec_section_1 tr,#productDetailsTable tr,#prodDetails tr",
+    )) {
+      const rank = clean(node.textContent);
+      if (
+        node.id !== "SalesRank" &&
+        !/^Best Sellers? Rank\s*:?\s*#/i.test(rank)
+      )
+        continue;
+      const list = rank.replace(/\(\s*See Top 100 in [^)]*\)/gi, " ");
+      for (const match of list.matchAll(/#[\d,]+\s+in\s+([^#]+)/gi)) {
+        const name = clean(match[1]);
+        if (name && name.length < 160 && !bsr.includes(name)) bsr.push(name);
+      }
+      if (bsr.length) {
+        source.bsr =
+          node.tagName === "TR"
+            ? "详情表 · Best Sellers Rank"
+            : "商品详情 · Best Sellers Rank";
+        break;
+      }
+    }
+  }
+  // Inline twister headers can retain the old color after an AJAX change.
+  // Prefer the checked swatch when its ASIN agrees with the purchase box.
+  const variantParts = new Set<string>();
+  for (const header of doc.querySelectorAll(
+    "[id^=inline-twister-expanded-dimension-text-]",
+  )) {
+    const row = header.closest("[id^=inline-twister-row-]");
+    const checked = row
+      ?.querySelector('[role="radio"][aria-checked="true"]')
+      ?.closest("li[data-asin]");
+    const selected = id(checked?.getAttribute("data-asin"));
+    if (selected && selected !== asin) continue;
+    const label =
+      selected &&
+      clean(checked?.querySelector("img[alt]")?.getAttribute("alt"));
+    if (label) source.variant = "已选色卡与 ASIN 匹配";
+    const part = label || clean(header.textContent);
+    if (part) variantParts.add(part);
+  }
+  if (!variantParts.size) {
+    for (const el of doc.querySelectorAll(
+      "[id^=variation_] .selection,#twister .a-button-selected img[alt]",
+    )) {
+      const part = clean(el.getAttribute("alt") || el.textContent);
+      if (part) variantParts.add(part);
+    }
+  }
+  const variant = Array.from(variantParts).join(" / ");
+  const ships = txt(
+    '#fulfillerInfoFeature_feature_div .offer-display-feature-text-message,#tabular-buybox [tabular-attribute-name="Ships from"] .tabular-buybox-text',
+  );
+  const fulfillment = /^(amazon.com|amazon)$/i.test(ships)
+    ? "Amazon 配送"
+    : ships
+      ? "第三方发货 · " + ships.slice(0, 45)
+      : "";
+  if (
+    !/^https:\/\/(?:m\.media-amazon\.com|images[-\w]*\.ssl-images-amazon\.com)\//.test(
+      image,
+    )
+  )
+    image = "";
+  for (const [k, v] of Object.entries({
+    title,
+    image,
+    category,
+    variant,
+    fulfillment,
+  }))
+    if (v && !source[k]) source[k] = "商品详情 DOM";
+  return {
+    market,
+    asin,
+    path,
+    currency,
+    title,
+    image,
+    category,
+    bsr,
+    variant,
+    fulfillment,
+    price,
+    displayPrice,
+    specs,
+    notes,
+    source,
+  };
+}
+export type Product = NonNullable<ReturnType<typeof extract>>;

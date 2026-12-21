@@ -1,0 +1,356 @@
+import { JSDOM } from "jsdom";
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { setTimeout as wait } from "node:timers/promises";
+const { window: w } = new JSDOM(
+  `<input id=ASIN value=B08XVVJ992><div id=wayfinding-breadcrumbs_feature_div>Beauty &amp; Personal Care › Hair Accessories</div><span id=price_inside_buybox>$6.99</span><div id=detailBullets_feature_div><ul><li>Package Dimensions : 5.04 x 4.61 x 2.24 inches; 4.16 ounces</li></ul></div>`,
+  {
+    url: "https://www.amazon.com/dp/B08XVVJ992",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  },
+);
+let root,
+  closed = false;
+const attach = w.Element.prototype.attachShadow;
+w.Element.prototype.attachShadow = function (...args) {
+  return (root = attach.apply(this, args));
+};
+const data = { "item:US:B08XVVJ992": { date: "2026-12-20" } };
+w.chrome = {
+  runtime: {
+    id: "test",
+    sendMessage: async (m) => {
+      if (m.kind === "fx")
+        return { rate: 6.7, date: "2026-12-20", updated: Date.now() };
+      if (m.kind === "rates") return { ocean: 20, air: 80 };
+      if (m.kind === "close") closed = true;
+    },
+  },
+  storage: {
+    local: {
+      get: async () => data,
+      set: async (v) => Object.assign(data, v),
+      remove: async (k) => delete data[k],
+    },
+  },
+};
+w.eval(readFileSync("dist/floating.js", "utf8"));
+await wait(220);
+const find = (s) => root.querySelector(s),
+  cards = () =>
+    [...root.querySelectorAll(".cards b")].map((e) => e.textContent);
+const change = async (el, val) => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(
+    el,
+    String(val),
+  );
+  el.dispatchEvent(
+    new w.Event(el.tagName === "SELECT" ? "change" : "input", {
+      bubbles: true,
+    }),
+  );
+  await wait(25);
+};
+const grams = () => find('[aria-label="包装毛重（克）"]');
+const before = cards();
+assert.equal(find("select").value, "美容健康");
+assert.equal(before.length, 3);
+assert(!before.includes("—"), find("main").textContent);
+const [buy, sea, air] = root.querySelectorAll(".trio input");
+assert.equal(sea.placeholder, "¥2.84");
+assert.equal(air.placeholder, "¥11.37");
+assert.equal(find(".flags input").placeholder, "$0.40");
+await change(buy, 3);
+assert.match(find(".profits").textContent, /海运利润.*%.*空运利润.*%/);
+const pf = find(".profits").textContent;
+assert.match(pf, /海运利润¥[0-9.]+\$[0-9.]+.*空运利润¥[0-9.]+\$[0-9.]+/);
+await change(buy, 100);
+assert.match(find(".profits").textContent, /−¥[0-9.]+−\$[0-9.]+/);
+await change(buy, 3);
+assert.equal(find(".profits").textContent, pf);
+assert.equal(root.querySelectorAll(".seasonStrip span").length, 3);
+assert.match(
+  find('.seasonStrip [data-active="true"]').textContent,
+  /26年旺季.*3.51/,
+);
+
+assert.equal(grams().placeholder, "117.934");
+await change(grams(), 320);
+assert.equal(data["item:US:B08XVVJ992"].kg, 0.32);
+assert.equal(sea.placeholder, "¥6.40");
+assert.equal(air.placeholder, "¥25.60");
+assert.notDeepEqual(cards(), before);
+assert.notEqual(find(".profits").textContent, pf);
+assert.match(find(".weightReset").textContent, /117.934/);
+assert(!find(".dispatchToggle").textContent.includes("$3.51"));
+await change(grams(), 0);
+assert(cards().every((v) => v === "—"));
+assert.equal(data["item:US:B08XVVJ992"].kg, 0.32);
+await change(grams(), 320.25);
+assert.equal(data["item:US:B08XVVJ992"].kg, 0.32025);
+find(".weightReset button").click();
+await wait(40);
+assert.equal(data["item:US:B08XVVJ992"].kg, undefined);
+assert.deepEqual(cards(), before);
+assert.equal(find(".profits").textContent, pf);
+
+await change(sea, 0);
+assert.notDeepEqual(cards(), before);
+assert.equal(cards()[1], before[1]);
+assert.notEqual(find(".profits").textContent, pf);
+await change(sea, "");
+assert.deepEqual(cards(), before);
+await change(air, 4);
+assert.notEqual(cards()[1], before[1]);
+await change(air, "");
+await change(find(".flags input"), 0);
+assert.notEqual(cards()[0], before[0]);
+await change(find(".flags input"), "");
+assert.deepEqual(cards(), before);
+await change(find("select"), "玩具游戏");
+assert.notDeepEqual(cards(), before);
+await change(find("select"), "");
+assert.deepEqual(cards(), before);
+const badge = () => find(".dispatchToggle").textContent;
+assert.match(badge(), /3.51.*普通 · 低价/);
+find(".dispatchToggle").click();
+await wait(30);
+assert.equal(root.querySelectorAll(".seasonRow").length, 5);
+assert.match(find(".dispatchBody").textContent, /计费档 >4 至 8 oz/);
+assert.match(
+  find('.seasonRow[data-active="true"]').textContent,
+  /26.10.15–27.01.14.*3.39.*0.12.*3.51/,
+);
+assert.deepEqual(cards(), before);
+await change(find(".quickrow select"), "服装配饰");
+assert.match(badge(), /4.14.*服装 · 低价/);
+assert.match(
+  find(".dispatch table tbody").textContent,
+  /9.99.*4.14.*10.00.*4.99/,
+);
+await change(find(".quickrow input"), 10);
+assert.match(badge(), /4.99.*服装 · 常规/);
+await change(find(".quickrow input"), "");
+await change(find(".dispatch select"), "normal");
+assert.match(badge(), /3.51.*普通 · 低价.*指定/);
+await change(find(".dispatch select"), "auto");
+await change(find(".dispatch input"), 0);
+assert.match(badge(), /0.00.*手填/);
+assert(!find(".dispatch table"));
+assert(!find('.seasonStrip [data-active="true"]'));
+assert(!find('.seasonRow[data-active="true"]'));
+assert.match(find(".seasonList").textContent, /已采用手填/);
+await change(find(".dispatch input"), "");
+assert.match(badge(), /4.14.*服装/);
+find(".dispatchToggle").click();
+await wait(30);
+await change(find(".quickrow select"), "");
+assert.deepEqual(cards(), before);
+await change(buy, "");
+assert(!find(".profits"));
+const rank = w.document.createElement("li");
+rank.textContent =
+  "Best Sellers Rank: #12 in Clothing, Shoes & Jewelry #9 in Women's Socks";
+w.document.querySelector("#detailBullets_feature_div ul").append(rank);
+await wait(800);
+assert.match(
+  find(".classification.mismatch").textContent,
+  /类目冲突.*请选收费类目/,
+);
+assert.equal(find(".quickrow select").value, "");
+assert(cards().every((v) => v === "—"));
+await change(find(".quickrow select"), "美容健康");
+assert.deepEqual(cards(), before);
+assert.match(find(".classification").textContent, /已手选美容健康/);
+find(".dispatchToggle").click();
+await wait(30);
+await change(find(".dispatch select"), "normal");
+await change(find(".quickrow select"), "服装配饰");
+assert.equal(find(".dispatch select").value, "normal");
+await change(find(".dispatch select"), "auto");
+assert.match(badge(), /服装 · 低价/);
+find(".dispatchToggle").click();
+await wait(25);
+await change(find(".quickrow select"), "");
+rank.remove();
+await wait(800);
+assert.deepEqual(cards(), before);
+find(".help").click();
+await wait(25);
+assert.match(find("main").textContent, /发货计划/);
+find("[title=最小化]").click();
+await wait(25);
+assert(find("main.mini"));
+find("[title=展开]").click();
+await wait(25);
+w.document.querySelector("li").textContent =
+  "Product Dimensions : 5.04 x 4.61 x 2.24 inches; 4.16 ounces";
+await wait(850);
+assert.equal(find(".packHelp button"), null);
+assert.match(find("main").textContent, /长、宽、高、毛重按商品自身规格估算/);
+assert.equal(sea.placeholder, "¥2.84");
+assert.equal(air.placeholder, "¥11.37");
+assert.equal(find(".flags input").placeholder, "$0.40");
+assert.match(badge(), /3.51/);
+assert.equal(data["item:US:B08XVVJ992"].kg, undefined);
+assert.deepEqual(cards(), before);
+await change(grams(), 400);
+assert.equal(find(".flags input").placeholder, "$0.50");
+assert.equal(air.placeholder, "¥32.00");
+await change(grams(), "");
+assert.equal(find(".flags input").placeholder, "$0.40");
+await change(find(".flags input"), 0);
+assert.notDeepEqual(cards(), before);
+await change(find(".flags input"), "");
+assert.deepEqual(cards(), before);
+[...root.querySelectorAll("button")]
+  .find((e) => e.textContent === "取消估算")
+  .click();
+await wait(35);
+assert(cards().includes("—"));
+assert.match(find("main").textContent, /还缺包装长、宽、高、毛重/);
+assert.equal(find(".packHelp input").value, "");
+find(".packHelp button").click();
+await wait(40);
+assert.deepEqual(cards(), before);
+find("[title=关闭浮窗]").click();
+await wait(25);
+assert(closed && !w.document.querySelector("[data-fpa-instance]"));
+// Replay an installation initialized by 1.0.0/1.0.1 with stored quotes.
+// Changing a single item dimension must not discard the other two.
+const oldConfig = data["config:US"];
+oldConfig.allowItemEstimate = false;
+delete oldConfig.estimatePreferenceSet;
+delete data["item:US:B08XVVJ992"].itemEstimate;
+const reopen = async () => {
+  w.eval(readFileSync("dist/floating.js", "utf8"));
+  await wait(200);
+};
+const close = async () => {
+  find("[title=关闭浮窗]").click();
+  await wait(40);
+};
+const clickText = async (name) => {
+  const button = [...root.querySelectorAll("button")].find(
+    (b) => b.textContent === name,
+  );
+  assert(button, name);
+  button.click();
+  await wait(40);
+};
+await reopen();
+assert.deepEqual(cards(), before);
+assert.match(find("main").textContent, /按商品自身规格估算/);
+assert.equal(find(".flags input").placeholder, "$0.40");
+await clickText("包装、费用与明细 ›");
+const length = find(".grid.four input");
+await change(length, 16);
+assert.deepEqual(
+  cards().map((a) => a === "—"),
+  [false, false, false],
+);
+assert.match(find("main").textContent, /宽、高、毛重按商品自身规格估算/);
+await change(length, "");
+assert.deepEqual(cards(), before);
+await clickText("‹ 返回精简浮窗");
+await clickText("设置");
+const preference = () =>
+  [...root.querySelectorAll("label")]
+    .find((l) => l.textContent.includes("缺包装时自动"))
+    ?.querySelector("input");
+assert.equal(preference().checked, true);
+preference().click();
+await wait(60);
+await clickText("返回测算");
+assert(cards().every((v) => v === "—"));
+await close();
+await reopen();
+assert(cards().every((v) => v === "—"));
+await clickText("设置");
+assert.equal(preference().checked, false);
+preference().click();
+await wait(60);
+await clickText("返回测算");
+assert.deepEqual(cards(), before);
+assert.equal(data["config:US"].routes[0].perKg, 20);
+assert.equal(data["config:US"].routes[1].perKg, 80);
+assert.equal(data["item:US:B08XVVJ992"].kg, undefined);
+assert.equal(data["item:US:B08XVVJ992"].l, undefined);
+await close();
+console.log(
+  "Auto-estimation OK: legacy configuration, instant estimates, edits, opt-out and reopen.",
+);
+// No freight presets. The platform comparison is still available, but caps are missing.
+delete data["config:US"];
+const send = w.chrome.runtime.sendMessage;
+w.chrome.runtime.sendMessage = async (m) => (m.kind === "rates" ? {} : send(m));
+w.document.querySelector("li").textContent =
+  "Package Dimensions : 11.34 x 10.12 x 3.54 inches; 1.48 pounds";
+w.document.querySelector("#wayfinding-breadcrumbs_feature_div").textContent =
+  "Clothing, Shoes & Jewelry › Women › Clothing › Active › Leggings";
+w.document.querySelector("#price_inside_buybox").textContent = "$28.99";
+w.eval(readFileSync("dist/floating.js", "utf8"));
+await wait(240);
+assert.match(badge(), /7.62.*服装 · 常规/);
+assert.deepEqual(cards(), ["—", "—", "—"]);
+find(".dispatchToggle").click();
+await wait(30);
+assert.match(
+  find(".dispatch table tbody").textContent,
+  /9.99.*6.77——.*10.00.*7.62——/,
+);
+find(".dateOverride button").click();
+await wait(40);
+assert.equal(data["item:US:B08XVVJ992"]?.date, undefined);
+assert(!find(".dateOverride"));
+assert.match(find(".dispatchBody").textContent, /美西销售日 .*自动/);
+find("[title=关闭浮窗]").click();
+await wait(35);
+w.close();
+console.log(
+  "Production floating bundle OK: auto category, freight, placement, live edits, reset, minimize and close.",
+);
+
+// Amazon.de in an English storefront displaying USD, not the site's usual EUR.
+const { window: de } = new JSDOM(
+  `<input id=ASIN value="B008YETL18"><h1 id=productTitle>EcoDecalk</h1>
+<div id=corePrice_feature_div>
+<span class="a-price apex-pricetopay-value"><span class=a-offscreen>USD8.59</span></span>
+<span class="a-price apex-priceperunit-value"><span class=a-offscreen>USD17.18</span></span></div>
+<table id=prodDetails><tr><th>Item Weight</th><td>500 g</td></tr></table>`,
+  {
+    url: "https://www.amazon.de/dp/B008YETL18",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  },
+);
+const deAttach = de.Element.prototype.attachShadow;
+de.Element.prototype.attachShadow = function (...args) {
+  return (root = deAttach.apply(this, args));
+};
+const messages = [];
+de.chrome = {
+  runtime: {
+    id: "test",
+    sendMessage: async (m) => {
+      messages.push(m.kind);
+      return {};
+    },
+  },
+  storage: { local: { get: async () => ({}), set: async () => {} } },
+};
+de.eval(readFileSync("dist/floating.js", "utf8"));
+await wait(250);
+assert.match(
+  find(".overseas").textContent,
+  /站点币种 EUR.*USD 8.59.*毛重未知.*自身重量 500 g/s,
+);
+assert(!find(".cards,.fx,.dispatchToggle,.trio"));
+assert(!messages.includes("fx"));
+find("[title=关闭浮窗]").click();
+await wait(30);
+de.close();
+console.log(
+  "DE preview OK: storefront currency, per-unit price exclusion, no US fee, margin or FX.",
+);

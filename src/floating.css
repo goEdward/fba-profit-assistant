@@ -1,0 +1,224 @@
+.overlay {
+  width: min(354px, calc(100vw - 12px));
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow:
+    0 5px 28px #121b2433,
+    0 0 0 1px #25334923;
+  font:
+    12px/1.45 system-ui,
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  direction: ltr;
+}
+main {
+  min-height: 0;
+  max-height: var(--available, calc(100vh - 100px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 7px 7px;
+  scrollbar-width: thin;
+}
+header {
+  padding: 7px 9px;
+  margin: 0 -7px;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.brand {
+  font-size: 14px;
+}
+button,
+.button,
+a {
+  padding: 3px 7px;
+}
+.buttons {
+  gap: 4px;
+}
+button.win {
+  font-size: 17px;
+  line-height: 1.15;
+  min-width: 25px;
+  color: var(--muted);
+  background: transparent;
+  padding: 2px;
+}
+main.mini > :not(header),
+footer {
+  display: none !important;
+}
+main.mini {
+  padding-bottom: 0;
+}
+.overlay:has(main.mini) {
+  width: min(175px, calc(100vw - 12px));
+}
+.mini header button:not(.win),
+.mini .brand small {
+  display: none;
+}
+.fx {
+  font-size: 11px;
+  margin: 5px 4px;
+}
+section,
+.inner,
+summary {
+  padding: 8px;
+}
+.quick {
+  margin: 0;
+}
+.miniProduct {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.miniProduct img {
+  width: 35px;
+  height: 36px;
+  object-fit: contain;
+  flex: none;
+  border-radius: 6px;
+  background: white;
+}
+.miniProduct > div {
+  min-width: 0;
+  flex: 1;
+}
+.miniProduct button {
+  font-size: 11px;
+  white-space: nowrap;
+  padding: 2px 4px;
+}
+.miniProduct small {
+  font-size: 10.5px;
+}
+.sub {
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.quickrow {
+  margin: 7px 0 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 5px;
+}
+.quickrow label {
+  font-size: 11px;
+}
+.quickrow input::placeholder {
+  color: var(--ink);
+  opacity: 1;
+}
+.weightReset {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+.weightReset button {
+  font-size: 11px;
+  padding: 2px 5px;
+}
+.trioDims {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.quick input:not([type="checkbox"]),
+.quick select {
+  height: 28px;
+  margin-top: 2px;
+}
+.capline {
+  border-top: 1px solid var(--edge);
+  padding-top: 6px;
+}
+.capline button {
+  background: transparent;
+  padding: 0 2px;
+}
+.cards {
+  margin: 5px 0 7px;
+}
+.cards div {
+  padding: 6px 2px;
+}
+.cards b {
+  font-size: 18px;
+}
+.quick input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.quick .trio input::placeholder {
+  font-weight: 550;
+  color: var(--ink);
+  font-size: 12px;
+}
+.quick .trio label,
+.flags label,
+.flags small {
+  font-size: 11px;
+}
+.profits {
+  display: grid;
+  gap: 3px;
+  margin-top: 7px;
+  font-size: 12px;
+}
+.profits > div {
+  display: grid;
+  grid-template-columns: 4.5em 1.2fr 1fr 1fr;
+  text-align: right;
+  gap: 3px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.profits > div > :first-child {
+  text-align: left;
+}
+.profits b {
+  font-size: 13px;
+}
+.profits > div:not(.neg) > :nth-child(3) {
+  color: var(--muted);
+}
+.flags input:not([type="checkbox"]) {
+  display: inline-block;
+  margin: 0;
+  width: 57px;
+  height: 24px;
+  font-size: 12px;
+}
+.flags label {
+  white-space: nowrap;
+}
+.fees {
+  font-size: 11.5px;
+  margin: 7px 0 4px;
+}
+.footerline {
+  padding-top: 7px;
+  margin-top: 7px;
+  border-top: 1px solid var(--edge);
+}
+.return {
+  background: var(--paper);
+}
+.alert {
+  font-size: 11.5px;
+  padding: 6px;
+}
+.help {
+  color: var(--sea);
+  padding: 0 2px;
+  font-size: 11px;
+}

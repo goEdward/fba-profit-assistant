@@ -1,12 +1,14 @@
 {
   "name": "fba-profit-assistant",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build && node scripts/build-overlay.mjs",
     "test": "vitest run tests/",
-    "check": "npm test && npm run build && node tests/smoke.mjs && node tests/float.mjs && node tests/background.mjs"
+    "check": "npm test && npm run build && node tests/smoke.mjs && node tests/float.mjs && node tests/background.mjs",
+    "check:clean": "node scripts/check-clean.mjs",
+    "release": "node scripts/check-clean.mjs --release"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",

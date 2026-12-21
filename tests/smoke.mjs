@@ -1,3 +1,4 @@
+import { connect } from "./mockStorage.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
@@ -55,6 +56,7 @@ w.chrome = {
     },
   },
 };
+connect(w);
 w.fetch = async () => ({
   ok: true,
   json: async () => ({
@@ -130,6 +132,20 @@ Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(
 );
 fixed.dispatchEvent(new w.Event("input", { bubbles: true }));
 await wait(40);
+const savedParcels = JSON.stringify(data["parcels:US:" + id]);
+const upload = doc.querySelector("input[type=file]");
+const payload = JSON.stringify({
+  version: 1,
+  market: "US",
+  settings: data["config:US"],
+});
+Object.defineProperty(upload, "files", {
+  value: [{ size: payload.length, text: async () => payload }],
+});
+upload.dispatchEvent(new w.Event("change", { bubbles: true }));
+await wait(60);
+assert.match(doc.body.textContent, /已导入并保存/);
+assert.equal(JSON.stringify(data["parcels:US:" + id]), savedParcels);
 click("返回测算");
 await wait(40);
 assert.deepEqual(
@@ -143,9 +159,15 @@ const mass = () =>
   [...doc.querySelectorAll("label")]
     .find((el) => el.textContent.startsWith("毛重 kg"))
     .querySelector("input").value;
+// Page has changed but the next scheduled extraction has not yet run.
 id = "B000000002";
+await input("实际采购", 999);
+assert.equal(data["item:US:B000000001"].buy, 10);
+assert.equal(data["item:US:B000000002"], undefined);
 activated();
 await wait(100);
+assert.match(doc.body.textContent, /正在核对变体/);
+await wait(450);
 assert(doc.body.textContent.includes(id));
 assert.equal(mass(), "");
 assert(!doc.body.textContent.includes("42.00%"));

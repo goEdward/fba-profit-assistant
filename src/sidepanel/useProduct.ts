@@ -11,12 +11,23 @@ export function guardVariant(next: Product, old: Product) {
     notes: [...next.notes],
   };
   let hidden = false;
-  if (value.price === old.price && value.price !== undefined) {
+  const stale = (key: string) =>
+    !next.stamps[key] || next.stamps[key] === old.stamps[key];
+  if (
+    stale("price") &&
+    value.source.price !== "JSON-LD · 在售" &&
+    value.price === old.price &&
+    value.price !== undefined
+  ) {
     value.price = undefined;
     delete value.source.price;
     hidden = true;
   }
-  if (value.displayPrice && value.displayPrice === old.displayPrice) {
+  if (
+    stale("displayPrice") &&
+    value.displayPrice &&
+    value.displayPrice === old.displayPrice
+  ) {
     value.displayPrice = undefined;
     delete value.source.displayPrice;
     hidden = true;
@@ -29,7 +40,7 @@ export function guardVariant(next: Product, old: Product) {
   ]) {
     if (
       group.some((k) => value.specs[k] !== undefined) &&
-      group.every((k) => value.specs[k] === old.specs[k])
+      group.every((k) => stale(k) && value.specs[k] === old.specs[k])
     ) {
       for (const k of group) {
         delete value.specs[k];
@@ -62,25 +73,111 @@ export function guardVariant(next: Product, old: Product) {
     delete value.source.title;
   }
 
-  if (hidden)
+  if (hidden && !value.notes.some((note) => note.startsWith("变体切换")))
     value.notes.push(
       "变体切换后部分字段未刷新，已留空。可刷新商品页重新读取。",
     );
   return value;
 }
+function signature(p: Product) {
+  return JSON.stringify([
+    p.market,
+    p.asin,
+    p.path,
+    p.variant,
+    p.price,
+    p.displayPrice,
+    p.specs,
+  ]);
+}
+
+// Compare a pending frame with the last confirmed product, never with
+// another pending frame. Keep raw values for detecting stale DOM regions.
+export function variantTracker() {
+  let last: Product | undefined, pending: Product | undefined;
+  let stale: Product[] = [],
+    interrupted: Product[] = [];
+  const guarded = (p: Product) => stale.reduce(guardVariant, p);
+  let candidate = "",
+    since = 0;
+  return (next: Product, now = Date.now()): Product | undefined => {
+    if (
+      next.conflict ||
+      (last && last.source.asin !== "地址" && next.source.asin === "地址")
+    ) {
+      candidate = "";
+      return;
+    }
+    if (last && signature(last) !== signature(next)) {
+      const changed = last.asin !== next.asin;
+      const pathAhead =
+        !changed && next.path !== last.path && next.path !== next.asin;
+      const shown = guarded(last);
+      const priceChanged =
+        (shown.price !== undefined && shown.price !== next.price) ||
+        (shown.displayPrice !== undefined &&
+          shown.displayPrice !== next.displayPrice);
+      const specsChanged = Object.keys(shown.specs).some(
+        (k) => shown.specs[k] !== next.specs[k],
+      );
+      const labelChanged = !!shown.variant && shown.variant !== next.variant;
+      // Missing fields arriving after the identity changed complete that
+      // switch. Do not treat them as fresh evidence of another switch.
+      const dataAhead =
+        !changed &&
+        (priceChanged ||
+          labelChanged ||
+          (specsChanged && (next.hasTwister || next.specs.kg !== undefined)));
+      if (pathAhead || dataAhead || changed) {
+        const frame = signature(next);
+        if (changed && pending && pending.asin !== next.asin) {
+          // A → B → C can leave B's offer under C even if B never settled.
+          interrupted = [pending, ...interrupted].slice(0, 2);
+        }
+        if (changed) pending = next;
+        if (candidate !== frame) {
+          candidate = frame;
+          since = now;
+          return;
+        }
+        if (now - since < (changed ? 250 : 1400)) return;
+        if (pathAhead && next.source.asin !== "购买框 ASIN") return;
+        // A delayed ASIN can lag by many seconds. A timeout alone cannot
+        // associate a changed offer with the old selected variation.
+        if (
+          dataAhead &&
+          (labelChanged ||
+            (priceChanged &&
+              (specsChanged ||
+                (next.hasTwister && next.source.price !== "JSON-LD · 在售"))))
+        )
+          return;
+      }
+      if (changed)
+        stale = [last, ...interrupted.filter((p) => p.asin !== next.asin)];
+    }
+    interrupted = [];
+    candidate = "";
+    pending = undefined;
+    last = next;
+    return guarded(next);
+  };
+}
+export type Listing = Product & { verify: () => Promise<boolean> };
 export function useProduct(inPage = false) {
-  const [product, set] = useState<Product | null>(null);
+  const [product, set] = useState<Listing | null | undefined>(undefined);
   useEffect(() => {
     let disposed = false,
       epoch = 0,
       busy = false,
-      previous: Product | undefined,
+      track = variantTracker(),
+      retry: ReturnType<typeof setTimeout> | undefined,
       doc = "",
-      prior: Product | undefined,
-      tabId = -1;
+      tabId = -1,
+      expected = "";
     const reset = () => {
       epoch++;
-      set(null);
+      set(undefined);
     };
     const poll = async () => {
       if (disposed || busy) return;
@@ -116,25 +213,55 @@ export function useProduct(inPage = false) {
           next = found?.result;
           if (!next) throw Error();
           if (doc !== found.documentId) {
-            prior = previous = undefined;
+            track = variantTracker();
             doc = found.documentId;
           }
         }
         if (!next) throw Error();
-        if (previous && previous.asin !== next.asin) prior = previous;
-        const switching =
-          previous &&
-          previous.asin === next.asin &&
-          previous.path !== next.path &&
-          next.path !== next.asin;
-        if (switching) {
-          set(null);
+        if (expected && next.asin !== expected) {
+          set(undefined);
           return;
         }
-        previous = next;
-        const value = prior ? guardVariant(next, prior) : next;
+        if (!next.conflict) expected = "";
+        const value = track(next);
+        const frame = signature(next),
+          sourceTab = tabId,
+          sourceDoc = doc;
+        // A user can edit between polls. Verify the raw snapshot at the
+        // point of saving, including the document for side-panel edits.
+        const verify = async () => {
+          if (token !== epoch || expected) return false;
+          let fresh: Product | null | undefined;
+          if (inPage) fresh = extract(document);
+          else {
+            const [tab] = await chrome.tabs.query({
+              active: true,
+              currentWindow: true,
+            });
+            if (tab?.id !== sourceTab || tab.status === "loading") return false;
+            const [found] = await chrome.scripting.executeScript({
+              target: { tabId: sourceTab },
+              func: extract,
+            });
+            if (found?.documentId !== sourceDoc) return false;
+            fresh = found.result;
+          }
+          const valid =
+            token === epoch &&
+            !!fresh &&
+            !fresh.conflict &&
+            signature(fresh) === frame;
+          if (!valid && token === epoch && !disposed) {
+            reset();
+            void poll();
+          }
+          return valid;
+        };
+        clearTimeout(retry);
+        if (!value && !next.conflict) retry = setTimeout(poll, 360);
+        const listing = value ? { ...value, verify } : undefined;
         set((old) =>
-          JSON.stringify(value) === JSON.stringify(old) ? old : value,
+          JSON.stringify(listing) === JSON.stringify(old) ? old : listing,
         );
       } catch {
         if (!disposed && token === epoch) set(null);
@@ -149,6 +276,22 @@ export function useProduct(inPage = false) {
     const changed = (id: number, info: chrome.tabs.OnUpdatedInfo) => {
       if (id === tabId && (info.url || info.status === "loading")) active();
     };
+    const selecting = (event: Event) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          '#twister,[id^="inline-twister"],[id^="variation_"]',
+        )
+      ) {
+        const card = event.target.closest<HTMLElement>("[data-asin]");
+        const id = card?.dataset.asin;
+        expected = id && /^[a-z0-9]{10}$/i.test(id) ? id.toUpperCase() : "";
+        reset();
+        clearTimeout(retry);
+        retry = setTimeout(poll, 320);
+      }
+    };
+    if (inPage) document.addEventListener("click", selecting, true);
     if (!inPage) chrome.tabs.onActivated.addListener(active);
     if (!inPage) chrome.tabs.onUpdated.addListener(changed);
     void poll();
@@ -156,6 +299,8 @@ export function useProduct(inPage = false) {
     return () => {
       disposed = true;
       clearInterval(timer);
+      clearTimeout(retry);
+      document.removeEventListener("click", selecting, true);
       if (!inPage) chrome.tabs.onActivated.removeListener(active);
       if (!inPage) chrome.tabs.onUpdated.removeListener(changed);
     };

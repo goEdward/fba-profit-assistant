@@ -1,3 +1,4 @@
+import { commit, watch } from "../storage/changes";
 import { applyRates } from "../storage/personal";
 import { useState, useEffect, useRef } from "react";
 import { useProduct } from "./useProduct";
@@ -61,11 +62,9 @@ export function App({ onClose }: { onClose?: () => void }) {
                   .catch(() => null)
               : null;
           const next = applyRates(parsed.data, local);
-          update(next);
-          if (next !== parsed.data)
-            void chrome.storage.local
-              .set({ [key]: next })
-              .catch(() => warn("预设保存失败"));
+          if (next !== parsed.data && local) {
+            update((await commit({ type: "init", rates: local })) ?? next);
+          } else update(next);
         } else warn("配置格式异常，暂用默认值");
         const old = data.fx as FX | undefined;
         save(old);
@@ -104,6 +103,23 @@ export function App({ onClose }: { onClose?: () => void }) {
     };
   }, [parcelKey]);
   const scoped = mergeSettings(s, local.key === parcelKey ? local.rows : []);
+  useEffect(
+    () =>
+      watch(key, (raw) => {
+        const p = settingsSchema.safeParse(raw ?? defaults());
+        if (p.success) update(p.data);
+        else warn("配置格式异常");
+      }),
+    [key],
+  );
+  useEffect(() => {
+    if (!sku) return;
+    return watch(parcelKey, (raw) => {
+      const p = parcelSchema.array().safeParse(raw ?? []);
+      if (p.success) setLocal({ key: parcelKey, rows: p.data });
+      else warn("此商品装箱信息无效");
+    });
+  }, [parcelKey]);
   const set = (v: Settings) => {
     const { common, parcels } = splitSettings(v);
     update(common);
@@ -115,28 +131,25 @@ export function App({ onClose }: { onClose?: () => void }) {
     }
     if (s.fx && !v.fx) load(cache);
     warn("");
-    const saved = splitSettings(checked.data);
-    const changes: Record<string, unknown> = { [key]: saved.common };
-    if (
-      sku &&
-      JSON.stringify(local.rows) !== JSON.stringify(parcels) &&
-      (local.rows.length ||
-        parcels.some(
-          (a) =>
-            a.singleShipment ||
-            a.units !== 1 ||
-            a.boxes !== 1 ||
-            a.tare ||
-            a.fixed !== undefined ||
-            a.gross ||
-            a.width ||
-            a.height ||
-            a.length,
-        ))
-    )
-      changes[parcelKey] = saved.parcels;
-    chrome.storage.local.set(changes).catch(() => warn("保存失败，请检查空间"));
+    void commit(
+      {
+        type: "settings",
+        before: scoped,
+        after: checked.data,
+        sku,
+      },
+      JSON.stringify(splitSettings(scoped).parcels) !== JSON.stringify(parcels)
+        ? x?.verify
+        : undefined,
+    ).catch(() => warn("保存失败，请核对当前变体、配置和空间"));
   };
+  async function importCommon(v: Settings) {
+    const { common } = splitSettings(v);
+    await commit({ type: "import", common });
+    update(common);
+    if (s.fx && !v.fx) load(cache);
+    warn("");
+  }
   useEffect(() => {
     if (!ready || s.fx || preview) return;
     const timer = setInterval(() => load(cache), 3600000);
@@ -223,7 +236,12 @@ export function App({ onClose }: { onClose?: () => void }) {
         </div>
       )}
       {error && <p className="alert">{error}</p>}
-      {ready && local.key === parcelKey && (
+      {x === undefined && (
+        <p className="alert">
+          正在核对变体，已暂停测算和商品保存。若持续冲突，请刷新商品页。
+        </p>
+      )}
+      {x !== undefined && ready && local.key === parcelKey && (
         <>
           <div hidden={show}>
             <Worksheet
@@ -240,6 +258,8 @@ export function App({ onClose }: { onClose?: () => void }) {
           </div>
           {show && (
             <Preferences
+              key={parcelKey}
+              importCommon={importCommon}
               sku={sku}
               s={scoped}
               set={set}

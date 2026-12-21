@@ -138,6 +138,7 @@ function Channel({
   );
 }
 export function Preferences({
+  importCommon,
   sku,
   s,
   set,
@@ -145,6 +146,7 @@ export function Preferences({
   refresh,
   status,
 }: {
+  importCommon: (s: Settings) => Promise<void>;
   sku: string;
   s: Settings;
   set: Set;
@@ -181,7 +183,7 @@ export function Preferences({
             if (config) {
               if (obj.market !== "US" || obj.version !== 1) throw Error();
               const imported = settingsSchema.parse(obj.settings);
-              set({
+              await importCommon({
                 ...imported,
                 estimatePreferenceSet: imported.allowItemEstimate !== undefined,
               });

@@ -1,3 +1,4 @@
+import { commit, watch } from "../storage/changes";
 import { autoEstimateEnabled, resolvePack } from "../calculations/package";
 import { SeasonList } from "./Seasons";
 import { DeliveryInfo, deliveryLabel } from "./DeliveryInfo";
@@ -8,7 +9,7 @@ import {
   weightBand,
 } from "../calculations/fees";
 import { useEffect, useState } from "react";
-import { type Product } from "../extraction/amazon";
+import { type Listing } from "./useProduct";
 import {
   base,
   today,
@@ -66,7 +67,7 @@ export function Worksheet({
   fx,
   settings,
 }: {
-  product: Product | null;
+  product: Listing | null;
   floating?: boolean;
   s: Settings;
   fx?: number;
@@ -92,6 +93,11 @@ export function Worksheet({
   useEffect(() => {
     if (!key) return;
     let live = true;
+    const stop = watch(key, (raw) => {
+      const p = inputSchema.partial().safeParse(raw ?? {});
+      if (p.success) change(p.data);
+      else failed(true);
+    });
     chrome.storage.local
       .get(key)
       .then((data) => {
@@ -107,6 +113,7 @@ export function Worksheet({
       });
     return () => {
       live = false;
+      stop();
     };
   }, [key]);
   const edit = (delta: Partial<Input>, reset = false) => {
@@ -118,10 +125,15 @@ export function Worksheet({
     const ok = inputSchema.partial().safeParse(next);
     failed(!ok.success);
     if (ok.success)
-      void (
-        reset
-          ? chrome.storage.local.remove(key)
-          : chrome.storage.local.set({ [key]: ok.data })
+      void commit(
+        {
+          type: "item",
+          key,
+          before: patch,
+          after: ok.data,
+          reset,
+        },
+        x?.verify,
       ).catch(() => failed(true));
   };
   if (!ready) return <p>读取本地修正…</p>;
@@ -737,6 +749,13 @@ export function Worksheet({
             </div>
           </div>
         </div>
+        {x?.notes
+          .filter((note) => /变体切换|重量单位/.test(note))
+          .map((note) => (
+            <p key={note} className="alert">
+              {note}
+            </p>
+          ))}
         <div className="grid quickrow">
           {field("price")}
           {catPicker}

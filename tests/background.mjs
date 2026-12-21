@@ -40,7 +40,11 @@ w.chrome = {
       }),
     getURL: (name) => "chrome-extension://test/" + name,
   },
-  storage: { session: area(active), local: area(saved) },
+  storage: {
+    onChanged: { addListener() {}, removeListener() {} },
+    session: area(active),
+    local: area(saved),
+  },
   sidePanel: { open: async () => panel++ },
   scripting: {
     executeScript: async ({ func, args, files, target }) => {
@@ -93,6 +97,12 @@ assert.equal(active["float:4"], undefined);
 click.fire({ ...tab, url: "https://example.org/dp/B08XVVJ992" });
 assert.equal(panel, 1);
 assert.equal(count, 1);
+click.fire(tab);
+click.fire(tab);
+await wait(160);
+assert(!host());
+assert.equal(count, 2);
+assert.equal(active["float:4"], undefined);
 w.close();
 console.log(
   "Worker OK: active tab gating, toggle, no duplicate, FX and rates messaging, fallback.",

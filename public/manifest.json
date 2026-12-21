@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Amazon FBA Profit Assistant · 采购上限",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "minimum_chrome_version": "116",
   "description": "本地估算美国站单件费用、海空运采购上限及利润。",
   "permissions": ["activeTab", "storage", "scripting", "sidePanel"],

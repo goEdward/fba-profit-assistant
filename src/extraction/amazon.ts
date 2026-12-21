@@ -30,16 +30,62 @@ export function extract(doc: Document = document) {
   };
   const id = (s?: string | null) =>
     s && /^[A-Z0-9]{10}$/i.test(s) ? s.toUpperCase() : "";
-  const current =
-    id(doc.querySelector<HTMLInputElement>("#ASIN")?.value) ||
-    id(
-      doc.querySelector<HTMLInputElement>(
-        "#addToCart input[name=ASIN],#buybox input[name=ASIN]",
-      )?.value,
-    );
-  const asin = current || path;
+  // Hidden ASIN inputs are normal. Check the purchase container instead.
+  const hidden = (node: Element | null) => {
+    for (let el = node; el; el = el.parentElement) {
+      if (el.matches("[hidden],.aok-hidden,.a-hidden")) return true;
+      const css = doc.defaultView?.getComputedStyle(el);
+      if (
+        css &&
+        (css.display === "none" || /^(hidden|collapse)$/.test(css.visibility))
+      )
+        return true;
+    }
+    return false;
+  };
+  const boxes = new Set<string>(),
+    swatches = new Set<string>();
+  for (const el of doc.querySelectorAll<HTMLInputElement>(
+    '#addToCart input[name="ASIN" i],#buybox input[name="ASIN" i],form[action*="add-to-cart"] input[name="ASIN" i],#buyNow input[name="ASIN" i]',
+  )) {
+    const value = id(el.value);
+    if (value && !el.matches(":disabled") && !hidden(el.parentElement))
+      boxes.add(value);
+  }
+  const twister = '#twister,[id^="inline-twister"],[id^="variation_"]';
+  for (const el of doc.querySelectorAll(
+    ":is(" +
+      twister +
+      ") :is([aria-checked=true],[aria-selected=true],.a-button-selected,.swatchSelect,option:checked)",
+  )) {
+    const card = el.closest("[data-asin],[data-defaultasin]");
+    const value =
+      id(card?.getAttribute("data-asin")) ||
+      id(card?.getAttribute("data-defaultasin"));
+    if (value && !hidden(card)) swatches.add(value);
+  }
+  const box = [...boxes][0],
+    selected = [...swatches][0];
+  const fallback = Array.from(
+    doc.querySelectorAll<HTMLInputElement>("#ASIN"),
+  ).find(
+    (el) =>
+      !el.matches(":disabled") && !hidden(el.parentElement) && id(el.value),
+  );
+  const current = box || id(fallback?.value);
+  const conflict =
+    boxes.size > 1 ||
+    swatches.size > 1 ||
+    !!(current && selected && current !== selected);
+  const asin = current || selected || path;
   const source: Record<string, string> = {
-    asin: current ? "购买框 ASIN" : "地址",
+    asin: box
+      ? "购买框 ASIN"
+      : current
+        ? "页面 ASIN"
+        : selected
+          ? "已选变体"
+          : "地址",
     market: "域名",
     currency: "站点币种",
   };
@@ -57,6 +103,7 @@ export function extract(doc: Document = document) {
     .map((a) => clean(a.textContent))
     .filter(Boolean);
   if (crumbs.length > 1) category = crumbs.join("›");
+  const fields: Record<string, Element> = {};
   let price: number | undefined, structured: number | undefined;
   const notes: string[] = [];
   const amount = (s: string) => {
@@ -162,13 +209,14 @@ export function extract(doc: Document = document) {
         "#corePriceDisplay_desktop_feature_div .priceToPay .a-offscreen",
         "#corePrice_feature_div .a-price .a-offscreen",
       ]) {
-        const prices = Array.from(doc.querySelectorAll(selector))
-          .filter(
-            (el) =>
-              !el.closest(
-                'del,s,.a-text-price,[data-a-strike=true],.aok-hidden,[hidden],[id*=sns],[id*=primeExclusive],[id*=coupon],.pricePerUnit,.apex-priceperunit-value,[style*="display: none"]',
-              ),
-          )
+        const visible = Array.from(doc.querySelectorAll(selector)).filter(
+          (el) =>
+            !hidden(el) &&
+            !el.closest(
+              "del,s,.a-text-price,[data-a-strike=true],.aok-hidden,[hidden],[id*=sns],[id*=primeExclusive],[id*=coupon],.pricePerUnit,.apex-priceperunit-value",
+            ),
+        );
+        const prices = visible
           .map((el) => clean(el.textContent))
           .filter((v) =>
             /^(?:(?:USD|EUR|€|\$)\s*\d[\d.,]*|\d[\d.,]*\s*(?:USD|EUR|€|\$))$/.test(
@@ -179,6 +227,9 @@ export function extract(doc: Document = document) {
         if (new Set(prices).size === 1) {
           displayPrice = prices[0].replace(/^(USD|EUR)\s*/, "$1 ");
           source.displayPrice = selector;
+          fields.displayPrice = visible.find(
+            (el) => clean(el.textContent) === prices[0],
+          )!;
         }
         break;
       }
@@ -205,8 +256,9 @@ export function extract(doc: Document = document) {
     ]) {
       const candidates = Array.from(doc.querySelectorAll(sel)).filter(
         (el) =>
+          !hidden(el) &&
           !el.closest(
-            'del,s,.a-text-price,[data-a-strike=true],.aok-hidden,[hidden],[id*=sns],[id*=primeExclusive],[id*=coupon],.pricePerUnit,.apex-priceperunit-value,[style*="display: none"]',
+            "del,s,.a-text-price,[data-a-strike=true],.aok-hidden,[hidden],[id*=sns],[id*=primeExclusive],[id*=coupon],.pricePerUnit,.apex-priceperunit-value",
           ),
       );
       const values = [
@@ -222,6 +274,9 @@ export function extract(doc: Document = document) {
       if (values.length === 1) {
         price = values[0];
         source.price = sel;
+        fields.price = candidates.find(
+          (el) => amount(clean(el.textContent)) === price,
+        )!;
         break;
       }
     }
@@ -239,24 +294,43 @@ export function extract(doc: Document = document) {
       notes.push("结构化价格不一致，采用购买区，请核对");
   }
   const specs: Record<string, number> = {};
-  function weight(s: string) {
-    const m = s.match(
-      /(?:^|[;\s(])(\d+(?:\.\d+)?)\s*(pounds?|lbs?|ounces?|oz|kilograms?|kg|grams?|g)\b/i,
-    );
-    if (!m) return;
-    const u = m[2].toLowerCase();
-    return (
-      +m[1] *
-      (/^(p|l)/.test(u)
-        ? 0.45359237
-        : u.startsWith("o")
-          ? 0.028349523125
-          : u.startsWith("k")
-            ? 1
-            : 0.001)
-    );
+  let ambiguousPackageWeight = false;
+  function weight(s: string, pkg: boolean) {
+    const parse = (text: string) => {
+      const m = text
+        .trim()
+        .match(
+          /^(\d+(?:\.\d+)?)\s*(pounds?|lbs?|ounces?|oz|kilograms?|kg|grams?|g)\.?(?:\s*(?:,|\+)?\s*(\d+(?:\.\d+)?)\s*(ounces?|oz|grams?|g)\.?)?$/i,
+        );
+      if (!m) return;
+      const u = m[2].toLowerCase()[0],
+        extra = +(m[3] || 0);
+      if (
+        m[4] &&
+        !(
+          (/^[pl]/.test(u) && /^o/i.test(m[4]) && extra < 16) ||
+          (u === "k" && /^g/i.test(m[4]) && extra < 1000)
+        )
+      )
+        return;
+      if (u === "k") return +m[1] + extra / 1000;
+      if (u === "g") return +m[1] / 1000;
+      return (u === "o" ? +m[1] / 16 : +m[1] + extra / 16) * 0.45359237;
+    };
+    const parts = s.match(/^([^()]+?)(?:\s*\(([^()]+)\))?$/);
+    const value = parts && parse(parts[1]);
+    const equivalent = parts?.[2] ? parse(parts[2]) : value;
+    if (
+      value &&
+      equivalent &&
+      Math.abs(value - equivalent) <= Math.max(0.0005, value * 0.01)
+    )
+      return value;
+    if (pkg) ambiguousPackageWeight = true;
+    if (!notes.includes("重量单位或换算不明确，请确认重量"))
+      notes.push("重量单位或换算不明确，请确认重量");
   }
-  function read(key: string, v: string, area: string) {
+  function read(key: string, v: string, area: string, node: Element) {
     let k = clean(key)
       .replace(/\s*:\s*$/, "")
       .toLowerCase();
@@ -286,10 +360,11 @@ export function extract(doc: Document = document) {
     const put = (name: string, value?: number) => {
       if (value && value > 0 && Number.isFinite(value) && !specs[name]) {
         specs[name] = value;
+        fields[name] = node;
         source[name] = area + " · " + k;
       }
     };
-    if (k.includes("weight")) return put(pkg ? "kg" : "itemKg", weight(v));
+    if (k.includes("weight")) return put(pkg ? "kg" : "itemKg", weight(v, pkg));
     const m = v.match(
       /^(\d+(?:\.\d+)?)\s*(?:["″][LWH]?)?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:["″][LWH]?)?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(inches|inch|in\b|cm|centimeters|mm|["″])/i,
     );
@@ -300,20 +375,33 @@ export function extract(doc: Document = document) {
           +m[i + 1] * (/^c/i.test(m[4]) ? 1 : /mm/i.test(m[4]) ? 0.1 : 2.54),
         ),
       );
-    if (v.includes(";")) put(pkg ? "kg" : "itemKg", weight(v.split(";")[1]));
+    if (v.includes(";"))
+      put(pkg ? "kg" : "itemKg", weight(v.slice(v.indexOf(";") + 1), pkg));
   }
   for (const row of doc.querySelectorAll(
     "#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_techSpec_section_1 tr,#productDetails_techSpec_section_2 tr,#productDetailsTable tr,#prodDetails tr,#technicalSpecifications_section_1 tr,#productOverview_feature_div tr",
   )) {
     const cells = row.querySelectorAll("th,td");
     if (cells.length === 2)
-      read(clean(cells[0].textContent), clean(cells[1].textContent), "详情表");
+      read(
+        clean(cells[0].textContent),
+        clean(cells[1].textContent),
+        "详情表",
+        cells[1],
+      );
   }
   for (const li of doc.querySelectorAll(
     "#detailBullets_feature_div li,#detailBulletsWrapper_feature_div li,#detail-bullets li",
   )) {
     const [k, ...v] = clean(li.textContent).split(":");
-    read(k, v.join(":").trim(), "详情列表");
+    read(k, v.join(":").trim(), "详情列表", li);
+  }
+  if (ambiguousPackageWeight && !specs.kg) {
+    // An ambiguous measured weight requires confirmation. Avoid silently
+    // replacing it with a product-only estimate.
+    delete specs.itemKg;
+    delete source.itemKg;
+    delete fields.itemKg;
   }
   // Read only Amazon's own product details. Keep the department and each
   // ranked subcategory separate. "See Top 100" links are not additional ranks.
@@ -392,7 +480,24 @@ export function extract(doc: Document = document) {
     fulfillment,
   }))
     if (v && !source[k]) source[k] = "商品详情 DOM";
+  // Isolated-world identity survives repeated executeScript calls. A newly
+  // rendered equal price is different from an untouched previous offer.
+  const world = doc as Document & { __fpaNodes?: WeakMap<Node, string> };
+  const nodes = (world.__fpaNodes ??= new WeakMap());
+  function stamp(node?: Node | null) {
+    if (!node) return "";
+    if (!nodes.has(node)) nodes.set(node, Math.random().toString(36).slice(2));
+    return nodes.get(node)!;
+  }
   return {
+    conflict,
+    hasTwister: !!q(twister),
+    stamps: Object.fromEntries(
+      Object.entries(fields).map(([key, node]) => [
+        key,
+        stamp(node.firstChild || node),
+      ]),
+    ),
     market,
     asin,
     path,

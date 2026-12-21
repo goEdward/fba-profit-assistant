@@ -1,8 +1,10 @@
 import { it, expect } from "vitest";
 import { JSDOM } from "jsdom";
 import { extract } from "../src/extraction/amazon";
-import { guardVariant } from "../src/sidepanel/useProduct";
-import { productKey } from "../src/storage/model";
+import { guardVariant, variantTracker } from "../src/sidepanel/useProduct";
+import { quote } from "../src/calculations/profit";
+import { builtin } from "../src/rates";
+import { productKey, base, defaults } from "../src/storage/model";
 const doc = (html: string, url = "https://www.amazon.com/item/dp/B000000001") =>
   new JSDOM(html, { url }).window.document;
 const bullet = (k: string, v: string) =>
@@ -153,4 +155,152 @@ it("德国站不读取区间价、会员价和缺货价", () => {
       )?.displayPrice,
     ).toBeUndefined();
   }
+});
+
+it.each([
+  ["1 lb 8 oz", 0.680388555],
+  ["1 kg 200 g", 1.2],
+  ["1 lb (16 oz)", 0.45359237],
+  ["1 lb (2 kg)", undefined],
+  ["1 lb / 8 oz", undefined],
+] as const)("复合重量 %s", (v, w) => {
+  const p = extract(doc(bullet("Package Weight", v)))!;
+  if (w === undefined) expect(p.specs.kg).toBeUndefined();
+  else expect(p.specs.kg).toBeCloseTo(w, 8);
+});
+it("隐藏的旧购买框和价格不能抢占已选子体", () => {
+  const p = extract(
+    doc(`<input id=ASIN value=B000000001>
+ <div style="display:none"><form id=buybox><input name=ASIN value=B000000001></form><span id=newBuyBoxPrice>$25</span></div>
+ <form id=addToCart><input type=hidden name=ASIN value=b000000002></form>
+ <div id=twister><li class=swatchSelect data-asin=B000000002></li></div>
+ <div id=corePrice_feature_div><span class=a-price><span class=a-offscreen>$12.99</span></span></div>`),
+  )!;
+  expect(p).toMatchObject({
+    asin: "B000000002",
+    conflict: false,
+    price: 12.99,
+    source: { asin: "购买框 ASIN" },
+  });
+});
+it("价格规格先变、购买框和色卡错位、地址不变、同价刷新、来回切换", () => {
+  const d = doc(
+    `<form id=addToCart><input name=ASIN value=B000000001></form>
+ <div id=twister><li class=swatchSelect data-asin=B000000001></li></div>
+ <span id=newBuyBoxPrice>$25</span>` + bullet("Package Weight", "1 lb"),
+  );
+  const track = variantTracker(),
+    read = (t: number) => track(extract(d)!, t);
+  const price = d.querySelector("span")!,
+    box = d.querySelector("input")!,
+    card = d.querySelector("li")!;
+  expect(read(0)?.price).toBe(25);
+  price.textContent = "$12";
+  d.querySelector("#detailBullets_feature_div li")!.textContent =
+    "Package Weight: 2 lb";
+  expect(read(100)).toBeUndefined();
+  expect(read(2000)).toBeUndefined();
+  card.dataset.asin = "B000000002";
+  expect(read(2200)).toBeUndefined();
+  box.value = "B000000002";
+  expect(read(2300)).toBeUndefined();
+  expect(read(2700)).toMatchObject({
+    asin: box.value,
+    price: 12,
+    specs: { kg: 0.90718474 },
+  });
+  card.dataset.asin = box.value = "B000000001";
+  expect(read(3000)).toBeUndefined();
+  expect(read(3400)?.price).toBeUndefined();
+  price.textContent = "$12";
+  expect(read(3800)?.price).toBe(12);
+  expect(read(4200)?.specs.kg).toBeUndefined();
+});
+it("ASIN 先变，价格和规格晚到，可在父级地址恢复", () => {
+  const d = doc(
+    `<form id=addToCart><input name=ASIN value=B000000001></form>
+ <div id=twister><li class=swatchSelect data-asin=B000000001></li></div>
+ <span id=newBuyBoxPrice>$25</span>` + bullet("Package Weight", "1 lb"),
+  );
+  const track = variantTracker(),
+    read = (t: number) => track(extract(d)!, t);
+  read(0);
+  d.querySelector("input")!.value = d.querySelector("li")!.dataset.asin =
+    "B000000002";
+  expect(read(20)).toBeUndefined();
+  expect(read(400)?.price).toBeUndefined();
+  d.querySelector("span")!.textContent = "$12";
+  d.querySelector("#detailBullets_feature_div li")!.textContent =
+    "Package Weight: 2 lb";
+  expect(read(900)).toMatchObject({
+    asin: "B000000002",
+    price: 12,
+    specs: { kg: 0.90718474 },
+  });
+  d.querySelector("form")!.remove();
+  d.querySelector("#twister")!.remove();
+  expect(read(1700)).toBeUndefined();
+});
+it("连续点击 A、B、C 时不沿用未稳定的 B 报价", () => {
+  const d = doc(
+    "<input id=ASIN value=B000000001><span id=newBuyBoxPrice>$10</span>",
+  );
+  const track = variantTracker(),
+    read = (t: number) => track(extract(d)!, t);
+  expect(read(0)?.price).toBe(10);
+  d.querySelector("input")!.value = "B000000002";
+  d.querySelector("span")!.textContent = "$12";
+  expect(read(100)).toBeUndefined();
+  d.querySelector("input")!.value = "B000000003";
+  expect(read(200)).toBeUndefined();
+  expect(read(600)?.price).toBeUndefined();
+  d.querySelector("span")!.textContent = "$14";
+  expect(read(700)?.price).toBe(14);
+});
+it.each(["1 lb 8 oz", "1.5 lb", "24 oz"])(
+  "包装重量 %s 对应相同的配送费和采购上限",
+  (w) => {
+    const { specs } = extract(
+      doc(bullet("Package Dimensions", "8 x 6 x 1 inches; " + w)),
+    )!;
+    const s = { ...defaults(), days: 0 };
+    const result = quote(
+      {
+        ...base(),
+        date: "2026-12-20",
+        price: 19.99,
+        cat: "家居厨房",
+        ...specs,
+        unitFreight: { sea: 2 },
+      },
+      s,
+      builtin,
+      s.routes[0],
+      7,
+    );
+    expect(result.fba).toBe(5.93);
+    expect(result.cap(30)).toBe(29.94);
+  },
+);
+it("价格先变且 ASIN 长时间未更新时不会按旧子体提交", () => {
+  const d = doc(
+    "<input id=ASIN value=B000000001><div id=twister></div><span id=newBuyBoxPrice>$10</span>",
+  );
+  const track = variantTracker(),
+    read = (t: number) => track(extract(d)!, t);
+  read(0);
+  d.querySelector("span")!.textContent = "$12";
+  expect(read(100)).toBeUndefined();
+  expect(read(7000)).toBeUndefined();
+  d.querySelector("input")!.value = "B000000002";
+  expect(read(7100)).toBeUndefined();
+  expect(read(7500)?.price).toBe(12);
+});
+it("包装重量有歧义时不回退为净重估算", () => {
+  const d = doc(
+    bullet("Package Weight", "1 lb / 20 oz") + bullet("Item Weight", "5 oz"),
+  );
+  const p = extract(d)!;
+  expect(p.specs).toEqual({});
+  expect(p.notes.join()).toContain("请确认重量");
 });

@@ -1,3 +1,4 @@
+import { connect } from "./mockStorage.mjs";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -35,8 +36,11 @@ w.chrome = {
     },
   },
 };
+connect(w);
 w.eval(readFileSync("dist/floating.js", "utf8"));
 await wait(220);
+w.eval(readFileSync("dist/floating.js", "utf8"));
+assert.equal(w.document.querySelectorAll("[data-fpa-instance]").length, 1);
 const find = (s) => root.querySelector(s),
   cards = () =>
     [...root.querySelectorAll(".cards b")].map((e) => e.textContent);
@@ -305,6 +309,28 @@ await wait(40);
 assert.equal(data["item:US:B08XVVJ992"]?.date, undefined);
 assert(!find(".dateOverride"));
 assert.match(find(".dispatchBody").textContent, /美西销售日 .*自动/);
+// Click the new swatch before the buy box and details refresh.
+w.document.body.insertAdjacentHTML(
+  "beforeend",
+  "<div id=twister><li class=swatchSelect data-asin=B000000009></li></div>",
+);
+w.document.querySelector("#twister li").click();
+await wait(60);
+assert.match(find("main").textContent, /暂停测算/);
+assert(!find(".cards,.trio"));
+await wait(740);
+assert(!find(".cards,.trio"));
+w.document.querySelector("#ASIN").value = "B000000009";
+w.document.querySelector("#price_inside_buybox").textContent = "$28.99";
+w.document.querySelector("#detailBullets_feature_div li").textContent =
+  "Package Dimensions : 9 x 6 x 1 inches; 1 lb 8 oz";
+await wait(1440);
+assert.match(find(".miniProduct").textContent, /B000000009/);
+assert.equal(grams().placeholder, "680.389");
+assert.equal(find(".quickrow input").value, "28.99");
+await change(grams(), 100);
+assert.equal(data["item:US:B000000009"].kg, 0.1);
+assert.equal(data["item:US:B08XVVJ992"]?.kg, undefined);
 find("[title=关闭浮窗]").click();
 await wait(35);
 w.close();
@@ -340,6 +366,7 @@ de.chrome = {
   },
   storage: { local: { get: async () => ({}), set: async () => {} } },
 };
+connect(de);
 de.eval(readFileSync("dist/floating.js", "utf8"));
 await wait(250);
 assert.match(

@@ -17,7 +17,6 @@ export function freight(c: Route, p: Pack) {
     if (c.fixed === undefined) throw Error("填单件头程");
     return { cost: c.fixed + add, basis: "单件" };
   }
-  if (carton && (!actual || !cc)) throw Error("填外箱尺寸和毛重");
   if (method === "cube") {
     if (!cc || !c.perCube) throw Error("缺尺寸或每方报价");
     return {

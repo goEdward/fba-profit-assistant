@@ -285,3 +285,39 @@ it("折扣、买家付运费与广告基数各计一次", () => {
   expect(q.marketing).toBeCloseTo(18.2);
   expect(q.referral).toBe(3.15);
 });
+it("整箱只要求参与计费的参数", () => {
+  const route = { ...air, carton: true, perKg: 10, perCube: 1000 };
+  expect(freight({ ...route, method: "actual", gross: 2 }, {}).cost).toBe(20);
+  const dims = { ...route, length: 20, width: 30, height: 10 };
+  expect(freight({ ...dims, method: "cube" }, {}).cost).toBe(6);
+  expect(freight({ ...dims, method: "volume" }, {}).cost).toBe(10);
+  expect(() => freight(dims, {})).toThrow();
+});
+it("仓储分档独立于配送，禁止越过尺寸有效期", () => {
+  const late = { ...p, date: "2027-12-01" };
+  expect(storage(late, rates, 10, 0).cost).toBeGreaterThan(0);
+  expect(() => delivery(late, rates)).toThrow();
+  expect(() =>
+    storage(
+      late,
+      { ...rates, storageSize: rates.storageSize!.slice(0, 1) },
+      10,
+      0,
+    ),
+  ).toThrow(/尺寸/);
+});
+it("低价档首次保本后仍展示跨档亏损区间", () => {
+  const item = {
+    ...p,
+    cat: "家居厨房",
+    price: 9.99,
+    storage: 0,
+    commission: 0,
+    buy: 0,
+  };
+  const route = { ...sea, method: "fixed" as const, fixed: 0 };
+  item.buy = 10.72 - delivery(item, rates, 10).total;
+  const q = quote(item, s, rates, route, 1);
+  expect(q.breakEven!).toBeLessThan(10);
+  expect(q.losses).toContainEqual([10, 10.71]);
+});

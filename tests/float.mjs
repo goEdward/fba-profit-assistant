@@ -17,7 +17,9 @@ const attach = w.Element.prototype.attachShadow;
 w.Element.prototype.attachShadow = function (...args) {
   return (root = attach.apply(this, args));
 };
-const data = { "item:US:B08XVVJ992": { date: "2026-12-20" } };
+const data = {
+  "item:US:B08XVVJ992": { date: "2026-12-20", kg: 0.2, approx: ["kg"] },
+};
 w.chrome = {
   runtime: {
     id: "test",
@@ -79,6 +81,7 @@ assert.match(
   /26年旺季.*3.51/,
 );
 
+assert.equal(grams().value, "");
 assert.equal(grams().placeholder, "117.934");
 await change(grams(), 320);
 assert.equal(data["item:US:B08XVVJ992"].kg, 0.32);

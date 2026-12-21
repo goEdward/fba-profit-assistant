@@ -33,10 +33,12 @@ export function feeCategory(breadcrumb: string) {
       : path || top;
     if (!path && /clothing.*shoes|服装.*鞋/.test(top)) return "";
     if (
-      /\b(?:shoe|watch|jewelry) (?:organizers|boxes|cases|racks)\b/.test(branch)
+      /\b(?:shoe|watch|jewelry) (?:organizers?|box(?:es)?|cases?|racks?|storage)\b/.test(
+        b,
+      )
     )
       return "";
-    if (fashion && /\bwatch (?:bands|straps|parts|tools)\b/.test(branch))
+    if (fashion && /\bwatch (?:bands?|straps?|parts?|tools?)\b/.test(b))
       return "";
     if (
       related &&

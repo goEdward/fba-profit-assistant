@@ -8,7 +8,7 @@ import {
   seasonalFees,
   weightBand,
 } from "../calculations/fees";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Listing } from "./useProduct";
 import {
   base,
@@ -28,6 +28,8 @@ const money = (n?: number) =>
   n === undefined ? "—" : (n < 0 ? "−" : "") + "¥" + Math.abs(n).toFixed(2);
 const usd = (n?: number) =>
   n === undefined ? "—" : (n < 0 ? "−" : "") + "$" + Math.abs(n).toFixed(2);
+const lossText = (q: Quote) =>
+  q.losses.map(([a, b]) => usd(a) + "–" + usd(b)).join("、");
 const percent = (n?: number) => (n === undefined ? "—" : n.toFixed(2) + "%");
 function attempt<T>(fn: () => T): { v?: T; error?: string } {
   try {
@@ -87,6 +89,11 @@ export function Worksheet({
   const [editingPack, setEditingPack] = useState(false);
   const [more, expand] = useState(false);
   const key = x ? productKey(x.market, x.asin) : "";
+  // Keep unacknowledged fields over incoming storage snapshots. A write
+  // only acknowledges the exact revision it sent, including explicit clears.
+  type PendingField = { value: unknown; before: unknown; failed: boolean };
+  const dirty = useRef(new Map<keyof Input, PendingField>());
+  const [unsaved, mark] = useState<string[]>([]);
   const [patch, change] = useState<Partial<Input>>({}),
     [ready, loaded] = useState(!key),
     [fail, failed] = useState(false);
@@ -95,8 +102,14 @@ export function Worksheet({
     let live = true;
     const stop = watch(key, (raw) => {
       const p = inputSchema.partial().safeParse(raw ?? {});
-      if (p.success) change(p.data);
-      else failed(true);
+      if (p.success) {
+        const latest = p.data;
+        for (const [k, field] of dirty.current) {
+          if (field.value === undefined) delete latest[k];
+          else Object.assign(latest, { [k]: field.value });
+        }
+        change(latest);
+      } else failed(true);
     });
     chrome.storage.local
       .get(key)
@@ -117,25 +130,58 @@ export function Worksheet({
     };
   }, [key]);
   const edit = (delta: Partial<Input>, reset = false) => {
-    const next = reset ? {} : { ...patch, ...delta };
+    const next: Partial<Input> = reset ? {} : { ...patch, ...delta };
     for (const k of Object.keys(next) as (keyof Input)[])
       if (next[k] === undefined) delete next[k];
     change(next);
     if (!key) return;
+    if (reset) dirty.current.clear();
+    const before = { ...patch };
+    const sent = new Map<keyof Input, PendingField>();
+    for (const k of Object.keys(delta) as (keyof Input)[]) {
+      const field = { value: next[k], before: patch[k], failed: false };
+      dirty.current.set(k, field);
+      sent.set(k, field);
+    }
+    const report = () =>
+      mark(
+        [...dirty.current]
+          .filter(([, f]) => f.failed)
+          .map(([k]) => labels[k as K] ?? k),
+      );
     const ok = inputSchema.partial().safeParse(next);
-    failed(!ok.success);
-    if (ok.success)
-      void commit(
-        {
-          type: "item",
-          key,
-          before: patch,
-          after: ok.data,
-          reset,
-        },
-        x?.verify,
-      ).catch(() => failed(true));
+    if (!ok.success) {
+      for (const f of sent.values()) f.failed = true;
+      report();
+      return;
+    }
+    // Retry failed fields only on an explicit retry. Other edits must
+    // neither discard a field nor resend it over a newer remote value.
+    if (!reset && !sent.size)
+      for (const [k, field] of dirty.current) {
+        if (!field.failed) continue;
+        Object.assign(before, { [k]: field.before });
+        sent.set(k, field);
+      }
+    void commit({ type: "item", key, before, after: ok.data, reset }, x?.verify)
+      .then(() => {
+        for (const [k, field] of sent)
+          if (dirty.current.get(k) === field) dirty.current.delete(k);
+        if (reset) failed(false);
+        report();
+      })
+      .catch(() => {
+        for (const field of sent.values()) field.failed = true;
+        if (reset) failed(true);
+        report();
+      });
   };
+  const retry = unsaved.length > 0 && (
+    <p className="alert">
+      未保存 · {unsaved.join("、")}{" "}
+      <button onClick={() => edit({})}>重试保存</button>
+    </p>
+  );
   if (!ready) return <p>读取本地修正…</p>;
   if (x && x.market !== "US") {
     const spec = x.specs;
@@ -417,7 +463,8 @@ export function Worksheet({
     ["仓储", (q) => dollar(q.stock.cost)],
     ["其他含关税退货", (q) => dual(q.other + q.returns! + q.dutyCost!)],
     ["总成本", (q) => dual(q.actual?.total)],
-    ["盈亏售价", (q) => dollar(q.breakEven)],
+    ["最低保本售价", (q) => dollar(q.breakEven)],
+    ["跨档回亏售价", (q) => lossText(q) || "—"],
     ["广告上限", (q) => dual(q.maxAds)],
     ["平衡 TACOS", (q) => percent((q.maxAds! / q.revenue) * 100)],
   ];
@@ -512,8 +559,9 @@ export function Worksheet({
             s.returns +
             "%" +
             (q.actual
-              ? " 盈亏售价 " +
+              ? " 最低保本售价 " +
                 usd(q.breakEven) +
+                (q.losses.length ? " 跨档回亏 " + lossText(q) : "") +
                 " 广告上限 " +
                 money(q.maxAds) +
                 " 平衡 TACOS " +
@@ -541,6 +589,17 @@ export function Worksheet({
       usd(values.price) +
       " 汇率 " +
       (fx ?? "—"),
+    "折扣 " +
+      usd(values.discount) +
+      " 折后价 " +
+      usd(
+        values.price === undefined
+          ? undefined
+          : cents(values.price - values.discount),
+      ) +
+      " 买家运费 " +
+      usd(values.shipping),
+    ...(x?.notes ?? []),
     capText,
     copyFees,
     detailed,
@@ -653,7 +712,11 @@ export function Worksheet({
         min="0"
         step="any"
         onWheel={(e) => e.currentTarget.blur()}
-        value={patch.kg === undefined ? "" : +(patch.kg * 1000).toPrecision(14)}
+        value={
+          src("kg") !== "手填" || patch.kg === undefined
+            ? ""
+            : +(patch.kg * 1000).toPrecision(14)
+        }
         placeholder={
           values.kg ? String(+(values.kg * 1000).toFixed(3)) : "待填"
         }
@@ -761,7 +824,7 @@ export function Worksheet({
           {catPicker}
           {gramField}
         </div>
-        {patch.kg !== undefined && (
+        {src("kg") === "手填" && (
           <div className="weightReset">
             <small>
               {sp.kg
@@ -876,6 +939,7 @@ export function Worksheet({
           </p>
         )}
 
+        {retry}
         {fail && <p className="alert">修改未保存，请检查输入。</p>}
         {missing.length > 0 && (
           <p className="alert">
@@ -982,6 +1046,7 @@ export function Worksheet({
             : ""}
         </p>
       </section>
+      {retry}
       {fail && (
         <p className="alert">参数无效或本地记录读写失败，修改未保存。</p>
       )}

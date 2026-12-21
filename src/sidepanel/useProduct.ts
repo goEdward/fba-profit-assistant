@@ -93,14 +93,18 @@ function signature(p: Product) {
 
 // Compare a pending frame with the last confirmed product, never with
 // another pending frame. Keep raw values for detecting stale DOM regions.
-export function variantTracker() {
+export function variantTracker(onUnconfirmed?: (p: Product) => void) {
   let last: Product | undefined, pending: Product | undefined;
   let stale: Product[] = [],
     interrupted: Product[] = [];
   const guarded = (p: Product) => stale.reduce(guardVariant, p);
   let candidate = "",
     since = 0;
-  return (next: Product, now = Date.now()): Product | undefined => {
+  return (
+    next: Product,
+    now = Date.now(),
+    acceptedFrame = "",
+  ): Product | undefined => {
     if (
       next.conflict ||
       (last && last.source.asin !== "地址" && next.source.asin === "地址")
@@ -144,14 +148,26 @@ export function variantTracker() {
         if (pathAhead && next.source.asin !== "购买框 ASIN") return;
         // A delayed ASIN can lag by many seconds. A timeout alone cannot
         // associate a changed offer with the old selected variation.
+        if (dataAhead && (labelChanged || (priceChanged && specsChanged)))
+          return;
         if (
           dataAhead &&
-          (labelChanged ||
-            (priceChanged &&
-              (specsChanged ||
-                (next.hasTwister && next.source.price !== "JSON-LD · 在售"))))
-        )
-          return;
+          priceChanged &&
+          next.hasTwister &&
+          next.source.price !== "JSON-LD · 在售"
+        ) {
+          if (
+            pending ||
+            next.path !== last.path ||
+            next.variant !== last.variant
+          )
+            return;
+          if (!next.confirmedSelection && acceptedFrame !== frame) {
+            if (next.source.asin !== "地址" && next.price !== undefined)
+              onUnconfirmed?.(next);
+            return;
+          }
+        }
       }
       if (changed)
         stale = [last, ...interrupted.filter((p) => p.asin !== next.asin)];
@@ -166,20 +182,29 @@ export function variantTracker() {
 export type Listing = Product & { verify: () => Promise<boolean> };
 export function useProduct(inPage = false) {
   const [product, set] = useState<Listing | null | undefined>(undefined);
+  const [confirmation, offer] = useState<{
+    asin: string;
+    price: number;
+    accept: () => void;
+  }>();
   useEffect(() => {
+    let uncertain: Product | undefined;
     let disposed = false,
       epoch = 0,
       busy = false,
-      track = variantTracker(),
+      track = variantTracker((p) => {
+        uncertain = p;
+      }),
       retry: ReturnType<typeof setTimeout> | undefined,
       doc = "",
       tabId = -1,
       expected = "";
     const reset = () => {
       epoch++;
+      offer(undefined);
       set(undefined);
     };
-    const poll = async () => {
+    const poll = async (acceptedFrame = "") => {
       if (disposed || busy) return;
       busy = true;
       const token = epoch;
@@ -213,7 +238,9 @@ export function useProduct(inPage = false) {
           next = found?.result;
           if (!next) throw Error();
           if (doc !== found.documentId) {
-            track = variantTracker();
+            track = variantTracker((p) => {
+              uncertain = p;
+            });
             doc = found.documentId;
           }
         }
@@ -223,10 +250,29 @@ export function useProduct(inPage = false) {
           return;
         }
         if (!next.conflict) expected = "";
-        const value = track(next);
+        uncertain = undefined;
+        const value = track(next, Date.now(), acceptedFrame);
         const frame = signature(next),
           sourceTab = tabId,
           sourceDoc = doc;
+        // A manual confirmation is good for this frame, tab and document only.
+        offer(
+          uncertain
+            ? {
+                asin: next.asin,
+                price: next.price!,
+                accept: () => {
+                  if (
+                    !disposed &&
+                    epoch === token &&
+                    sourceTab === tabId &&
+                    sourceDoc === doc
+                  )
+                    void poll(frame);
+                },
+              }
+            : undefined,
+        );
         // A user can edit between polls. Verify the raw snapshot at the
         // point of saving, including the document for side-panel edits.
         const verify = async () => {
@@ -257,14 +303,24 @@ export function useProduct(inPage = false) {
           }
           return valid;
         };
-        clearTimeout(retry);
-        if (!value && !next.conflict) retry = setTimeout(poll, 360);
+        if (value || next.conflict) {
+          clearTimeout(retry);
+          retry = undefined;
+        } else if (retry === undefined) {
+          retry = setTimeout(() => {
+            retry = undefined;
+            void poll();
+          }, 360);
+        }
         const listing = value ? { ...value, verify } : undefined;
         set((old) =>
           JSON.stringify(listing) === JSON.stringify(old) ? old : listing,
         );
       } catch {
-        if (!disposed && token === epoch) set(null);
+        if (!disposed && token === epoch) {
+          offer(undefined);
+          set(null);
+        }
       } finally {
         busy = false;
       }
@@ -288,7 +344,10 @@ export function useProduct(inPage = false) {
         expected = id && /^[a-z0-9]{10}$/i.test(id) ? id.toUpperCase() : "";
         reset();
         clearTimeout(retry);
-        retry = setTimeout(poll, 320);
+        retry = setTimeout(() => {
+          retry = undefined;
+          void poll();
+        }, 320);
       }
     };
     if (inPage) document.addEventListener("click", selecting, true);
@@ -305,5 +364,5 @@ export function useProduct(inPage = false) {
       if (!inPage) chrome.tabs.onUpdated.removeListener(changed);
     };
   }, []);
-  return product;
+  return { product, confirmation };
 }

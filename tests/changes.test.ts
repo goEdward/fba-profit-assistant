@@ -87,3 +87,23 @@ it("交错保存合并主题、汇率、渠道、商品修正和装箱，导入�
     vi.unstubAllGlobals();
   }
 });
+it("仅移除目标 ASIN 损坏的装箱行", async () => {
+  const sku = "B000000001",
+    key = "parcels:US:" + sku;
+  const good = { id: "air", units: 10, boxes: 1, tare: 0 };
+  const data: Record<string, unknown> = {
+    [key]: [good, { ...good, id: "sea", units: "20" }],
+  };
+  const set = vi.fn(async (x) => Object.assign(data, x));
+  vi.stubGlobal("chrome", {
+    storage: { local: { get: async () => data, set } },
+  });
+  try {
+    await enqueue({ type: "repairParcels", sku });
+    expect(set).toHaveBeenCalledWith({ [key]: [good] });
+    await enqueue({ type: "repairParcels", sku });
+    expect(set).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

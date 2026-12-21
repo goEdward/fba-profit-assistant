@@ -130,6 +130,7 @@ export function quote(
   const maxAds = actual ? actual.profit + a.ads * fx : undefined;
   // Split at fee discontinuities before searching. Within each band a cent-rounded
   // commission can move break-even a few cents. Check the neighborhood explicitly.
+  const losses: [number, number][] = [];
   function breakEven() {
     if (p.buy === undefined) return;
     const cat = at(r.referral, p.date)?.cats[p.cat];
@@ -150,25 +151,35 @@ export function quote(
       const b = priceSensitive(n / 100);
       return b.revenue - b.fixed - p.buy! * (1 + factor) >= -1e-9;
     };
+    function firstCovered(lo: number, hi: number) {
+      if (test(lo)) return lo;
+      const start = lo;
+      if (test(hi)) {
+        while (lo < hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (test(mid)) hi = mid;
+          else lo = mid + 1;
+        }
+      }
+      for (let k = Math.max(start, hi - 100); k <= hi; k++)
+        if (test(k)) return k;
+    }
+    let first: number | undefined;
     points.sort((x, y) => x - y);
     for (let j = 0; j < points.length - 1; j++) {
-      let lo = points[j],
-        hi = points[j + 1] - 1;
+      const lo = points[j],
+        hi = Math.min(100000000, points[j + 1] - 1);
       if (lo > hi || lo < minimum) continue;
-      if (test(lo)) return lo / 100;
-      if (!test(hi)) {
-        for (let k = Math.max(lo, hi - 100); k < hi; k++)
-          if (test(k)) return k / 100;
-        continue;
+      const covered = firstCovered(lo, hi);
+      const end = (covered ?? hi + 1) - 1;
+      if (first !== undefined && end >= lo) {
+        const prev = losses.at(-1);
+        if (prev && Math.round(prev[1] * 100) + 1 === lo) prev[1] = end / 100;
+        else losses.push([lo / 100, end / 100]);
       }
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2);
-        if (test(mid)) hi = mid;
-        else lo = mid + 1;
-      }
-      for (let k = Math.max(points[j], lo - 100); k <= lo; k++)
-        if (test(k)) return k / 100;
+      first ??= covered;
     }
+    return first === undefined ? undefined : first / 100;
   }
   const dutyCost =
     p.buy === undefined && duty ? undefined : (p.buy ?? 0) * duty;
@@ -191,6 +202,7 @@ export function quote(
     marketing: (p.coupon + p.marketing + a.ads) * fx,
     other: p.pack + p.prep + (route.clearIncluded ? 0 : p.clear) + p.other,
     breakEven: breakEven(),
+    losses,
   };
 }
 export type Quote = ReturnType<typeof quote>;

@@ -1,4 +1,102 @@
 {
+  "storageSize": [
+    {
+      "market": "US",
+      "currency": "USD",
+      "from": "2026-01-15",
+      "checked": "2026-12-20",
+      "divisor": 139,
+      "small": [
+        15,
+        12,
+        0.75,
+        1
+      ],
+      "large": [
+        18,
+        14,
+        8,
+        20
+      ],
+      "bulky": [
+        [
+          37,
+          28,
+          20
+        ],
+        [
+          37,
+          28,
+          20
+        ],
+        [
+          59,
+          33,
+          33
+        ],
+        [
+          59,
+          33,
+          33
+        ]
+      ],
+      "maxGirth": 130,
+      "maxLb": 50,
+      "minSide": 2,
+      "type": "size",
+      "source": "https://sellercentral.amazon.com/help/hub/reference/external/GG5KW835AHDJCH8W",
+      "scope": "仓储分档估算，沿用同期尺寸标准至仓储表末日",
+      "to": "2027-01-14"
+    },
+    {
+      "market": "US",
+      "currency": "USD",
+      "from": "2027-01-15",
+      "checked": "2026-12-20",
+      "divisor": 139,
+      "small": [
+        15,
+        12,
+        0.75,
+        1
+      ],
+      "large": [
+        18,
+        14,
+        8,
+        20
+      ],
+      "bulky": [
+        [
+          28,
+          24,
+          20
+        ],
+        [
+          37,
+          28,
+          20
+        ],
+        [
+          52,
+          28,
+          28
+        ],
+        [
+          59,
+          33,
+          33
+        ]
+      ],
+      "maxGirth": 130,
+      "maxLb": 50,
+      "minSide": 2,
+      "type": "size",
+      "source": "https://sellercentral.amazon.com/help/hub/reference/external/GG5KW835AHDJCH8W",
+      "scope": "仓储分档估算，沿用同期尺寸标准至仓储表末日",
+      "to": "2027-12-31"
+    }
+  ],
   "delivery": [
     {
       "market": "US",

@@ -11,6 +11,7 @@ import {
 import { applyRates, type LocalRates } from "./personal";
 
 type Change =
+  | { type: "repairParcels"; sku: string }
   | { type: "init"; rates: LocalRates }
   | { type: "import"; common: Settings }
   | { type: "settings"; before: Settings; after: Settings; sku: string }
@@ -60,6 +61,17 @@ function mergeRows<T extends { id: string }>(
 }
 export async function writeChange(c: Change) {
   const local = chrome.storage.local;
+  if (c.type === "repairParcels") {
+    if (!/^[A-Z0-9]{10}$/.test(c.sku)) throw Error("商品标识无效");
+    const key = "parcels:US:" + c.sku;
+    const raw = (await local.get(key))[key];
+    if (raw === undefined || parcelSchema.array().safeParse(raw).success)
+      return;
+    const rows = Array.isArray(raw)
+      ? raw.filter((row) => parcelSchema.safeParse(row).success)
+      : [];
+    return local.set({ [key]: rows });
+  }
   if (c.type === "item") {
     if (!/^item:US:[A-Z0-9]{10}$/.test(c.key)) throw Error("商品标识无效");
     if (c.reset) return local.remove(c.key);

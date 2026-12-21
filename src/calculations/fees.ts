@@ -3,7 +3,11 @@ import type { Input } from "../storage/model";
 type Rule = Rates["delivery"][number];
 const ceil = (x: number) => Math.ceil(x - 1e-9);
 export const cents = (x: number) => Math.round(x * 100 + 1e-8) / 100;
-export function size(p: Partial<Input>, r: Rule) {
+type SizeRule = Pick<
+  Rule,
+  "divisor" | "small" | "large" | "bulky" | "maxGirth" | "maxLb" | "minSide"
+>;
+export function size(p: Partial<Input>, r: SizeRule) {
   if (!p.kg || !p.l || !p.w || !p.h || Math.min(p.kg, p.l, p.w, p.h) <= 0)
     throw Error("缺包装长宽高或毛重");
   const [l, w, h] = [p.l, p.w, p.h].map((x) => x / 2.54).sort((a, b) => b - a);
@@ -139,13 +143,16 @@ export function storage(p: Input, rates: Rates, days: number, util: number) {
     end = Date.parse(p.date);
   let cost = 0;
   const versions = new Set<string>(),
-    sizes = new Map<Rule, number>();
+    sizes = new Map<SizeRule, number>();
   for (let age = 1; age <= days; age++) {
     const d = new Date(end - (days - age + 1) * 86400000),
       day = d.toISOString().slice(0, 10);
     const r = at(rates.storage, day),
-      rule = at(rates.delivery, day);
-    if (!r || !rule) throw Error("仓储期间费表未覆盖 " + day);
+      rule = rates.storageSize
+        ? at(rates.storageSize, day)
+        : at(rates.delivery, day);
+    if (!rule) throw Error("仓储尺寸规则未覆盖 " + day);
+    if (!r) throw Error("仓储期间费表未覆盖 " + day);
     if (!sizes.has(rule)) sizes.set(rule, size(p, rule).bulky < 0 ? 0 : 1);
     const i = sizes.get(rule)!,
       peak = d.getUTCMonth() >= 9;

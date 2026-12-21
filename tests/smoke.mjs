@@ -30,6 +30,21 @@ const listing = new JSDOM(
   '<input id="ASIN"><h1 id="productTitle">TEST</h1><span id="price_inside_buybox">$20.00</span>',
   { url: "https://www.amazon.com/dp/" + id, runScripts: "outside-only" },
 );
+listing.window.document.body.insertAdjacentHTML(
+  "beforeend",
+  '<script type="application/ld+json">' +
+    JSON.stringify({
+      "@type": "Product",
+      sku: id,
+      offers: {
+        "@type": "Offer",
+        price: 21,
+        priceCurrency: "USD",
+        availability: "https://schema.org/InStock",
+      },
+    }) +
+    "</script>",
+);
 const activate = {
   addListener: (fn) => (activated = fn),
   removeListener: () => {},
@@ -106,8 +121,23 @@ const input = async (label, v) => {
   await wait(30);
 };
 assert(doc.body.textContent.includes(id), doc.body.textContent.slice(0, 120));
+const sendMessage = w.chrome.runtime.sendMessage;
+let rejectBuy = true;
+w.chrome.runtime.sendMessage = async (m) =>
+  rejectBuy && m.change?.after?.buy !== m.change?.before?.buy
+    ? { ok: false }
+    : sendMessage(m);
 await input("实际采购", 10);
 await input("毛重 kg", 0.32);
+assert.match(doc.body.textContent, /未保存.*采购/);
+assert.equal(data["item:US:" + id].kg, 0.32);
+assert.equal(data["item:US:" + id].buy, undefined);
+rejectBuy = false;
+click("重试保存");
+await wait(50);
+assert.equal(data["item:US:" + id].buy, 10);
+assert.equal(data["item:US:" + id].kg, 0.32);
+w.chrome.runtime.sendMessage = sendMessage;
 await input("入库配置 $", 0);
 await input("覆盖佣金", 3);
 await input("配送含燃油", 5);
@@ -145,6 +175,17 @@ Object.defineProperty(upload, "files", {
 upload.dispatchEvent(new w.Event("change", { bubbles: true }));
 await wait(60);
 assert.match(doc.body.textContent, /已导入并保存/);
+const ratesUpload = doc.querySelectorAll("input[type=file]")[1];
+const ratesJSON = readFileSync("src/rates/US/2026-27.json", "utf8");
+Object.defineProperty(ratesUpload, "files", {
+  value: [{ size: ratesJSON.length, text: async () => ratesJSON }],
+});
+w.chrome.runtime.sendMessage = async () => ({ ok: false });
+ratesUpload.dispatchEvent(new w.Event("change", { bubbles: true }));
+await wait(60);
+assert.doesNotMatch(doc.body.textContent, /已导入并保存/);
+assert.match(doc.body.textContent, /保存失败/);
+w.chrome.runtime.sendMessage = sendMessage;
 assert.equal(JSON.stringify(data["parcels:US:" + id]), savedParcels);
 click("返回测算");
 await wait(40);
@@ -155,6 +196,19 @@ assert.deepEqual(
 assert(doc.body.textContent.includes("42.00%"));
 assert.equal(data["item:US:" + id].buy, 10);
 assert.equal(data["item:US:" + id].kg, 0.32);
+let copied;
+Object.defineProperty(w.navigator, "clipboard", {
+  value: {
+    writeText: async (text) => {
+      copied = text;
+    },
+  },
+});
+await input("促销减价", 2);
+click("复制完整结果");
+assert.match(copied, /折扣 \$2\.00 折后价 \$18\.00/);
+assert.match(copied, /结构化价格不一致/);
+await input("促销减价", 0);
 const mass = () =>
   [...doc.querySelectorAll("label")]
     .find((el) => el.textContent.startsWith("毛重 kg"))
@@ -167,8 +221,9 @@ assert.equal(data["item:US:B000000002"], undefined);
 activated();
 await wait(100);
 assert.match(doc.body.textContent, /正在核对变体/);
-await wait(450);
-assert(doc.body.textContent.includes(id));
+for (let i = 0; i < 30 && !doc.body.textContent.includes(id); i++)
+  await wait(50);
+assert(doc.body.textContent.includes(id), doc.body.textContent.slice(0, 200));
 assert.equal(mass(), "");
 assert(!doc.body.textContent.includes("42.00%"));
 assert(!doc.body.textContent.includes("¥22.00"));

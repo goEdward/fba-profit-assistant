@@ -382,7 +382,7 @@ export function extract(doc: Document = document) {
     "#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_techSpec_section_1 tr,#productDetails_techSpec_section_2 tr,#productDetailsTable tr,#prodDetails tr,#technicalSpecifications_section_1 tr,#productOverview_feature_div tr",
   )) {
     const cells = row.querySelectorAll("th,td");
-    if (cells.length === 2)
+    if (cells.length === 2 && !hidden(cells[0]) && !hidden(cells[1]))
       read(
         clean(cells[0].textContent),
         clean(cells[1].textContent),
@@ -393,6 +393,7 @@ export function extract(doc: Document = document) {
   for (const li of doc.querySelectorAll(
     "#detailBullets_feature_div li,#detailBulletsWrapper_feature_div li,#detail-bullets li",
   )) {
+    if (hidden(li)) continue;
     const [k, ...v] = clean(li.textContent).split(":");
     read(k, v.join(":").trim(), "详情列表", li);
   }
@@ -492,6 +493,7 @@ export function extract(doc: Document = document) {
   return {
     conflict,
     hasTwister: !!q(twister),
+    confirmedSelection: !!box || !!(selected && current === selected),
     stamps: Object.fromEntries(
       Object.entries(fields).map(([key, node]) => [
         key,

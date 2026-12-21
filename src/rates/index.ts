@@ -63,6 +63,30 @@ export const rateSchema = z.strictObject({
     )
     .refine(dates)
     .default([]),
+  storageSize: z
+    .array(
+      delivery
+        .pick({
+          market: true,
+          currency: true,
+          from: true,
+          to: true,
+          checked: true,
+          source: true,
+          scope: true,
+          divisor: true,
+          small: true,
+          large: true,
+          bulky: true,
+          maxGirth: true,
+          maxLb: true,
+          minSide: true,
+        })
+        .extend({ type: z.literal("size") }),
+    )
+    .min(1)
+    .refine(dates)
+    .optional(),
   delivery: z.array(delivery).min(1).refine(dates),
   fuel: z
     .array(common.extend({ type: z.literal("fuel"), percent: pct }))

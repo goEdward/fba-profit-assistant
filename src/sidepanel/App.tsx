@@ -19,7 +19,7 @@ import { refresh, type FX } from "../storage/fx";
 export function App({ onClose }: { onClose?: () => void }) {
   const [mini, minimize] = useState(false);
   const floating = !!onClose;
-  const x = useProduct(floating);
+  const { product: x, confirmation } = useProduct(floating);
   const preview = !!x && x.market !== "US";
   const panel = useRef<HTMLElement>(null);
   const [s, update] = useState<Settings>(defaults);
@@ -74,6 +74,7 @@ export function App({ onClose }: { onClose?: () => void }) {
   }, []);
   const sku = x?.market === "US" ? x.asin : "";
   const parcelKey = "parcels:US:" + sku;
+  const [damaged, setDamaged] = useState("");
   const [local, setLocal] = useState<{ key: string; rows: Parcel[] }>({
     key: "",
     rows: [],
@@ -89,7 +90,7 @@ export function App({ onClose }: { onClose?: () => void }) {
       .then((data) => {
         if (!active) return;
         const list = parcelSchema.array().safeParse(data[parcelKey] ?? []);
-        if (!list.success) warn("此商品装箱信息无效，需重新填写");
+        setDamaged(list.success ? "" : parcelKey);
         setLocal({ key: parcelKey, rows: list.data ?? [] });
       })
       .catch(() => {
@@ -117,7 +118,7 @@ export function App({ onClose }: { onClose?: () => void }) {
     return watch(parcelKey, (raw) => {
       const p = parcelSchema.array().safeParse(raw ?? []);
       if (p.success) setLocal({ key: parcelKey, rows: p.data });
-      else warn("此商品装箱信息无效");
+      setDamaged(p.success ? "" : parcelKey);
     });
   }, [parcelKey]);
   const set = (v: Settings) => {
@@ -235,10 +236,34 @@ export function App({ onClose }: { onClose?: () => void }) {
           {s.spread ? "· 已扣 " + s.spread + "%" : ""}
         </div>
       )}
+      {sku && damaged === parcelKey && (
+        <p className="alert">
+          装箱记录损坏，请先重置后重填。有效记录会保留。
+          <button
+            onClick={async () => {
+              try {
+                await commit({ type: "repairParcels", sku }, x?.verify);
+                warn("");
+              } catch {
+                warn("重置失败，请核对变体或存储空间");
+              }
+            }}
+          >
+            重置 {sku} 损坏的装箱记录
+          </button>
+        </p>
+      )}
       {error && <p className="alert">{error}</p>}
       {x === undefined && (
         <p className="alert">
-          正在核对变体，已暂停测算和商品保存。若持续冲突，请刷新商品页。
+          正在核对变体，已暂停测算和商品保存。
+          {confirmation ? (
+            <button onClick={confirmation.accept}>
+              确认 {confirmation.asin} 当前售价 ${confirmation.price.toFixed(2)}
+            </button>
+          ) : (
+            "若持续冲突，请刷新商品页。"
+          )}
         </p>
       )}
       {x !== undefined && ready && local.key === parcelKey && (

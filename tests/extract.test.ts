@@ -296,6 +296,33 @@ it("价格先变且 ASIN 长时间未更新时不会按旧子体提交", () => {
   expect(read(7100)).toBeUndefined();
   expect(read(7500)?.price).toBe(12);
 });
+it("缺少购买框时仅允许明确确认当前稳定报价", () => {
+  const d = doc(
+    "<input id=ASIN value=B000000001><div id=twister></div><span id=newBuyBoxPrice>$25</span>",
+  );
+  let offered = 0;
+  const track = variantTracker((p) => {
+    offered = p.price!;
+  });
+  track(extract(d)!, 0);
+  d.querySelector("span")!.textContent = "$12";
+  const p = extract(d)!;
+  expect(track(p, 100)).toBeUndefined();
+  expect(track(p, 2000)).toBeUndefined();
+  expect(offered).toBe(12);
+  const signature = JSON.stringify([
+    p.market,
+    p.asin,
+    p.path,
+    p.variant,
+    p.price,
+    p.displayPrice,
+    p.specs,
+  ]);
+  expect(track({ ...p, conflict: true }, 2100, signature)).toBeUndefined();
+  expect(track(p, 2200)).toBeUndefined();
+  expect(track(p, 4000, signature)?.price).toBe(12);
+});
 it("包装重量有歧义时不回退为净重估算", () => {
   const d = doc(
     bullet("Package Weight", "1 lb / 20 oz") + bullet("Item Weight", "5 oz"),
@@ -303,4 +330,23 @@ it("包装重量有歧义时不回退为净重估算", () => {
   const p = extract(d)!;
   expect(p.specs).toEqual({});
   expect(p.notes.join()).toContain("请确认重量");
+});
+it("已确认同一变体时，原地降价稳定后恢复测算", () => {
+  const d = doc(
+    "<form id=addToCart><input name=ASIN value=B000000001></form><div id=twister><li class=swatchSelect data-asin=B000000001></li></div><span id=newBuyBoxPrice>$25</span>",
+  );
+  const track = variantTracker();
+  track(extract(d)!, 0);
+  d.querySelector("span")!.textContent = "$12";
+  expect(track(extract(d)!, 100)).toBeUndefined();
+  expect(track(extract(d)!, 2000)?.price).toBe(12);
+});
+it("排除隐藏包装行和列表", () => {
+  const d = doc(
+    '<table id=productDetailsTable><tr hidden><th>Package Weight</th><td>2 lb</td></tr></table><div style="display:none">' +
+      bullet("Package Weight", "1 lb") +
+      "</div>" +
+      bullet("Package Weight", "450 grams"),
+  );
+  expect(extract(d)?.specs.kg).toBe(0.45);
 });

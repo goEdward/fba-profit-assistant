@@ -1,4 +1,5 @@
 import { autoEstimateEnabled } from "../calculations/package";
+import { commit } from "../storage/changes";
 import { useState } from "react";
 import {
   channel,
@@ -173,10 +174,12 @@ export function Preferences({
         hidden
         type="file"
         accept=".json"
+        disabled={error === "正在导入…"}
         onChange={async (e) => {
           const f = e.target.files?.[0];
           e.target.value = "";
           if (!f) return;
+          err("正在导入…");
           try {
             if (f.size > 2000000) throw Error();
             const obj = JSON.parse(await f.text());
@@ -187,10 +190,17 @@ export function Preferences({
                 ...imported,
                 estimatePreferenceSet: imported.allowItemEstimate !== undefined,
               });
-            } else patch({ rates: rateSchema.parse(obj) });
+            } else {
+              const before = splitSettings(s).common;
+              const after = settingsSchema.parse({
+                ...before,
+                rates: rateSchema.parse(obj),
+              });
+              await commit({ type: "settings", before, after, sku: "" });
+            }
             err("已导入并保存 · 请复核来源");
           } catch {
-            err("导入失败，检查 JSON、日期范围、金额及数据结构");
+            err("导入或保存失败，检查 JSON、日期范围、金额及存储空间");
           }
         }}
       />
@@ -335,6 +345,7 @@ export function Preferences({
               <a target="_blank" rel="noreferrer" href={x.source}>
                 {
                   {
+                    size: "仓储尺寸",
                     delivery: "配送",
                     storage: "仓储",
                     referral: "佣金",

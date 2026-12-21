@@ -195,3 +195,8 @@ it.each([
   });
   expect(commission(price, p.cat, builtin, p.date)).toBe(0.5);
 });
+it.each([
+  "Watches › Watch Bands",
+  "Jewelry › Jewelry Boxes",
+  "Jewelry › Jewelry Organizers",
+])("完整路径排除 %s", (path) => expect(feeCategory(path)).toBe(""));

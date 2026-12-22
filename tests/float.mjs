@@ -288,7 +288,7 @@ await close();
 console.log(
   "Auto-estimation OK: legacy configuration, instant estimates, edits, opt-out and reopen.",
 );
-// No freight presets. The platform comparison is still available, but caps are missing.
+// Without .local-rates.json, built-in US defaults (19/75) still calculate caps immediately.
 delete data["config:US"];
 const send = w.chrome.runtime.sendMessage;
 w.chrome.runtime.sendMessage = async (m) => (m.kind === "rates" ? {} : send(m));
@@ -300,12 +300,12 @@ w.document.querySelector("#price_inside_buybox").textContent = "$28.99";
 w.eval(readFileSync("dist/floating.js", "utf8"));
 await wait(240);
 assert.match(badge(), /7.62.*服装 · 常规/);
-assert.deepEqual(cards(), ["—", "—", "—"]);
+assert.deepEqual(cards(), ["¥23.07", "−¥29.35", "−¥19.64"]);
 find(".dispatchToggle").click();
 await wait(30);
 assert.match(
   find(".dispatch table tbody").textContent,
-  /9.99.*6.77——.*10.00.*7.62——/,
+  /9.99.*6.77.*10.00.*7.62/,
 );
 find(".dateOverride button").click();
 await wait(40);

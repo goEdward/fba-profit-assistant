@@ -1,5 +1,5 @@
 import type { Market } from "../rates";
-import type { Settings } from "./model";
+import { DEFAULT_RATES, type Settings } from "./model";
 export type MarketRates = { ocean: number; air: number };
 export type LocalRates = Partial<MarketRates> & {
   DE?: Partial<MarketRates>;
@@ -23,9 +23,14 @@ export function applyRates(
     market === "DE" ? "德国卡航" : market === "UK" ? "英国卡航" : "美森海派";
   const airName =
     market === "DE" ? "德国空运" : market === "UK" ? "英国空运" : "空派";
+  const builtin = DEFAULT_RATES[market];
+  const isBuiltinRate = (c: Settings["routes"][number]) =>
+    c.perKg === undefined ||
+    (c.id === "sea" && c.perKg === builtin.ocean) ||
+    (c.id === "air" && c.perKg === builtin.air);
   const allUnpriced = s.routes.every(
     (c) =>
-      c.perKg === undefined &&
+      isBuiltinRate(c) &&
       c.perCube === undefined &&
       c.method !== "fixed" &&
       !c.carton,
@@ -41,7 +46,7 @@ export function applyRates(
     routes: baseRoutes.map((c) => {
       if (
         !["sea", "air"].includes(c.id) ||
-        c.perKg !== undefined ||
+        !isBuiltinRate(c) ||
         c.perCube !== undefined ||
         c.method === "fixed" ||
         c.carton

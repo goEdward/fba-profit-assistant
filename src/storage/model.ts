@@ -82,13 +82,26 @@ export const settingsSchema = z.strictObject({
   rates: rateSchema.optional(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
+export const DEFAULT_RATES: Record<Market, { ocean: number; air: number }> = {
+  US: { ocean: 19, air: 75 },
+  DE: { ocean: 25, air: 50 },
+  UK: { ocean: 25, air: 48 },
+};
 export function defaults(market: Market = "US"): Settings {
   if (market === "DE")
     return {
       allowItemEstimate: true,
       routes: [
-        { ...channel("德国卡航", false, "sea"), method: "max", divisor: 6000 },
-        channel("德国空运", true, "air"),
+        {
+          ...channel("德国卡航", false, "sea"),
+          method: "max",
+          divisor: 6000,
+          perKg: DEFAULT_RATES.DE.ocean,
+        },
+        {
+          ...channel("德国空运", true, "air"),
+          perKg: DEFAULT_RATES.DE.air,
+        },
       ],
       levels: [0, 10, 15, 20, 25, 30, 35, 40],
       airLow: 20,
@@ -108,8 +121,16 @@ export function defaults(market: Market = "US"): Settings {
     return {
       allowItemEstimate: true,
       routes: [
-        { ...channel("英国卡航", false, "sea"), method: "max", divisor: 6000 },
-        channel("英国空运", true, "air"),
+        {
+          ...channel("英国卡航", false, "sea"),
+          method: "max",
+          divisor: 6000,
+          perKg: DEFAULT_RATES.UK.ocean,
+        },
+        {
+          ...channel("英国空运", true, "air"),
+          perKg: DEFAULT_RATES.UK.air,
+        },
       ],
       levels: [0, 10, 15, 20, 25, 30, 35, 40],
       airLow: 20,
@@ -127,8 +148,16 @@ export function defaults(market: Market = "US"): Settings {
   return {
     allowItemEstimate: true,
     routes: [
-      channel("普通海运", false, "sea"),
-      channel("普通空运", true, "air"),
+      {
+        ...channel("美森海派", false, "sea"),
+        method: "max",
+        divisor: 6000,
+        perKg: DEFAULT_RATES.US.ocean,
+      },
+      {
+        ...channel("空派", true, "air"),
+        perKg: DEFAULT_RATES.US.air,
+      },
       channel("快船", false, "boat"),
       channel("快速空运", true, "express"),
     ],

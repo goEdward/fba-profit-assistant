@@ -424,29 +424,35 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
     expect(seasons.filter((s) => s.selected).length).toBe(1);
   });
 
-  it("defaults DE & UK to 卡航 + 空运 two-channel layout and applies per-market local rates", () => {
-    const deDef = defaults("DE");
-    expect(deDef.routes.map((r) => [r.id, r.name, r.method])).toEqual([
-      ["sea", "德国卡航", "max"],
-      ["air", "德国空运", "max"],
+  it("defaults DE & UK to 卡航 + 空运 two-channel layout with built-in rates", () => {
+    const usDef = defaults("US");
+    expect(usDef.routes.slice(0, 2).map((r) => [r.name, r.perKg, r.divisor])).toEqual([
+      ["美森海派", 19, 6000],
+      ["空派", 75, 6000],
     ]);
-    const deInit = applyRates(deDef, { DE: { ocean: 25, air: 50 } }, "DE");
+
+    const deDef = defaults("DE");
+    expect(deDef.routes.map((r) => [r.id, r.name, r.method, r.perKg])).toEqual([
+      ["sea", "德国卡航", "max", 25],
+      ["air", "德国空运", "max", 50],
+    ]);
+    const deInit = applyRates(deDef, { DE: { ocean: 26, air: 52 } }, "DE");
     expect(deInit.initialized).toBe(true);
     expect(deInit.routes.map((r) => [r.name, r.perKg, r.divisor])).toEqual([
-      ["德国卡航", 25, 6000],
-      ["德国空运", 50, 6000],
+      ["德国卡航", 26, 6000],
+      ["德国空运", 52, 6000],
     ]);
 
     const ukDef = defaults("UK");
-    expect(ukDef.routes.map((r) => [r.id, r.name, r.method])).toEqual([
-      ["sea", "英国卡航", "max"],
-      ["air", "英国空运", "max"],
+    expect(ukDef.routes.map((r) => [r.id, r.name, r.method, r.perKg])).toEqual([
+      ["sea", "英国卡航", "max", 25],
+      ["air", "英国空运", "max", 48],
     ]);
-    const ukInit = applyRates(ukDef, { UK: { ocean: 25, air: 48 } }, "UK");
+    const ukInit = applyRates(ukDef, { UK: { ocean: 26, air: 49 } }, "UK");
     expect(ukInit.initialized).toBe(true);
     expect(ukInit.routes.map((r) => [r.name, r.perKg, r.divisor])).toEqual([
-      ["英国卡航", 25, 6000],
-      ["英国空运", 48, 6000],
+      ["英国卡航", 26, 6000],
+      ["英国空运", 49, 6000],
     ]);
   });
 });

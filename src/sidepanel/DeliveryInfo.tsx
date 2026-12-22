@@ -9,17 +9,22 @@ import {
 } from "../calculations/fees";
 import type { Quote } from "../calculations/profit";
 import type { Input } from "../storage/model";
-import type { Rates } from "../rates";
+import { MARKETS, type Market, type Rates } from "../rates";
 type Draft = Omit<Input, "price"> & { price?: number };
 type Rule = Rates["delivery"][number];
 const names = { normal: "普通", clothes: "服装", danger: "危险品" };
-const usd = (v?: number) => (v === undefined ? "—" : "$" + v.toFixed(2));
 const yuan = (v?: number) =>
   v === undefined ? "—" : (v < 0 ? "−" : "") + "¥" + Math.abs(v).toFixed(2);
 export function deliveryLabel(p: Draft, rule?: Rule) {
   if (p.fba !== undefined) return "手填含燃油";
   if (p.type === "auto" && !p.cat) return "待选收费类目或配送费表";
-  const kind = names[deliveryKind(p)];
+  const kind =
+    rule?.scheme === "eu" &&
+    p.type === "auto" &&
+    p.cat !== "服装配饰" &&
+    rule.selectedCats.includes(p.cat)
+      ? "特定品类"
+      : names[deliveryKind(p)];
   const price = cents((p.price ?? 0) - p.discount);
   if (!rule || !(price > 0)) return kind + " · 待核价";
   try {
@@ -43,6 +48,7 @@ export function deliveryLabel(p: Draft, rule?: Rule) {
 }
 type Row = { c: { target: number }; q?: Quote };
 type Props = {
+  market?: Market;
   p: Draft;
   seasons: Seasons;
   resetDate?: () => void;
@@ -54,6 +60,7 @@ type Props = {
   onChange: (v: Partial<Input>) => void;
 };
 export function DeliveryInfo({
+  market = "US",
   p,
   seasons,
   resetDate,
@@ -64,21 +71,33 @@ export function DeliveryInfo({
   air,
   onChange,
 }: Props) {
+  const meta = MARKETS[market];
+  const sym = meta.symbol;
+  const cur = (v?: number) => (v === undefined ? "—" : sym + v.toFixed(2));
   const [open, toggle] = useState(false);
   const price = cents((p.price ?? 0) - p.discount);
   const manual = p.fba !== undefined;
   const kind = deliveryKind(p);
-  const threshold = rule?.prices[0];
-  const next = rule?.prices[1];
+  const eu = rule?.scheme === "eu" ? rule : undefined;
+  const us = rule && rule.scheme !== "eu" ? rule : undefined;
+  const euLowLimit = eu
+    ? eu.lowRestrictedCats.includes(p.cat)
+      ? eu.lowRestrictedMax
+      : eu.lowMax
+    : undefined;
+  const threshold = us?.prices[0];
+  const next = us?.prices[1];
   const edge =
     threshold && next && price > (threshold + next) / 2 ? next : threshold;
   const compare =
-    edge && edge > 0.01 && rule && d && !manual
-      ? [
-          edge === threshold ? cents(edge - 0.01) : edge,
-          edge === threshold ? edge : cents(edge + 0.01),
-        ]
-      : [];
+    eu && euLowLimit && d && !manual
+      ? [euLowLimit, cents(euLowLimit + 0.01)]
+      : edge && edge > 0.01 && us && d && !manual
+        ? [
+            edge === threshold ? cents(edge - 0.01) : edge,
+            edge === threshold ? edge : cents(edge + 0.01),
+          ]
+        : [];
   function scenario(row: Row | undefined, value: number) {
     try {
       return row?.q?.atItemPrice(value, row.c.target);
@@ -95,14 +114,14 @@ export function DeliveryInfo({
         onClick={() => toggle(!open)}
       >
         <span>
-          <b>FBA {usd(p.fba ?? d?.total)}</b> {deliveryLabel(p, rule)}
+          <b>FBA {cur(p.fba ?? d?.total)}</b> {deliveryLabel(p, rule)}
           {!manual && p.type !== "auto" ? " · 指定" : ""}
         </span>
         <span>
           {d?.name} {open ? "▴" : "▾"}
         </span>
       </button>
-      <SeasonList rows={seasons} manual={manual} compact />
+      <SeasonList rows={seasons} manual={manual} compact market={market} />
       {resetDate && (
         <div className="dateOverride">
           指定销售日 {p.date}{" "}
@@ -120,7 +139,7 @@ export function DeliveryInfo({
         <div className="dispatchBody">
           <div className="line">
             <small>
-              美西销售日 {p.date} · {resetDate ? "指定" : "自动"}
+              {meta.dateLabel} {p.date} · {resetDate ? "指定" : "自动"}
             </small>
           </div>
           <div className="grid">
@@ -141,7 +160,9 @@ export function DeliveryInfo({
                 <option value="auto">
                   自动 ·{" "}
                   {p.cat
-                    ? names[deliveryKind({ ...p, type: "auto" })]
+                    ? eu && p.cat !== "服装配饰" && eu.selectedCats.includes(p.cat)
+                      ? "特定品类"
+                      : names[deliveryKind({ ...p, type: "auto" })]
                     : "待选类目"}
                 </option>
                 <option value="normal">普通</option>
@@ -150,13 +171,13 @@ export function DeliveryInfo({
               </select>
             </label>
             <label>
-              手填含燃油 $
+              手填含燃油 {sym}
               <input
                 type="number"
                 min="0"
                 step="0.01"
                 value={p.fba ?? ""}
-                placeholder={usd(d?.total)}
+                placeholder={cur(d?.total)}
                 onChange={(e) =>
                   onChange({
                     fba:
@@ -168,40 +189,77 @@ export function DeliveryInfo({
               />
             </label>
           </div>
-          <SeasonList rows={seasons} manual={manual} />
+          <SeasonList rows={seasons} manual={manual} market={market} />
           {manual ? (
             <p>已固定单件配送费。清空金额后恢复自动计费。</p>
           ) : (
             <>
-              {rule && price > 0 && (
+              {us && price > 0 && (
                 <p>
-                  折后商品价 {usd(price)} ·{" "}
-                  {price < rule.prices[0]
-                    ? "低于 $" + rule.prices[0]
-                    : price <= rule.prices[1]
-                      ? "$" + rule.prices.join("–$")
-                      : "超过 $" + rule.prices[1]}{" "}
-                  · 费表 {rule.from}
+                  折后商品价 {cur(price)} ·{" "}
+                  {price < us.prices[0]
+                    ? "低于 $" + us.prices[0]
+                    : price <= us.prices[1]
+                      ? "$" + us.prices.join("–$")
+                      : "超过 $" + us.prices[1]}{" "}
+                  · 费表 {us.from}
                 </p>
               )}
-              {d?.excluded && <p>该类目不适用低价费率，按中间价档计算。</p>}
+              {eu && euLowLimit && price > 0 && (
+                <p>
+                  折后商品价 {cur(price)} ·{" "}
+                  {price <= euLowLimit
+                    ? "≤ " + sym + euLowLimit + "（低价档）"
+                    : "超过 " + sym + euLowLimit}{" "}
+                  · 费表 {eu.from}
+                </p>
+              )}
+              {d?.excluded && (
+                <p>
+                  {eu
+                    ? "该类目低价门槛更低（≤ " +
+                      sym +
+                      eu.lowRestrictedMax +
+                      "），按常规费率计算。"
+                    : "该类目不适用低价费率，按中间价档计算。"}
+                </p>
+              )}
               {p.discount > 0 && (
                 <p>按折后价判断价档，复杂促销请核实实际费率。</p>
               )}
               {d && (
                 <p>
-                  {d.name} ·{" "}
-                  {d.row >= 0 && d.row < 8 ? "实重" : "实重与体积重取大"}{" "}
-                  {+(d.lb * 16).toFixed(4)} oz（{+d.lb.toFixed(5)} lb）
+                  {d.unit === "g" ? (
+                    <>
+                      {d.name} · 计费重{" "}
+                      {(d.g ?? 0) >= 1000
+                        ? +((d.g ?? 0) / 1000).toFixed(3) + " kg"
+                        : Math.round(d.g ?? 0) + " g"}
+                      {market === "DE" &&
+                        (d.cepApplied
+                          ? " · 已享 CEP −€0.26"
+                          : " · DE 单仓")}
+                    </>
+                  ) : (
+                    <>
+                      {d.name} ·{" "}
+                      {d.row >= 0 && d.row < 8 ? "实重" : "实重与体积重取大"}{" "}
+                      {+(d.lb * 16).toFixed(4)} oz（{+d.lb.toFixed(5)} lb）
+                    </>
+                  )}
                   <br />
-                  <b>计费档 {weightBand(d).label}</b> · 基础 {usd(d.fee)} + 燃油{" "}
-                  {usd(d.fuel)}
+                  <b>计费档 {weightBand(d).label}</b> · 基础 {cur(d.fee)} + 燃油{" "}
+                  {cur(d.fuel)}
                 </p>
               )}
               {kind === "clothes" && (
-                <p>服装专表与佣金分开计算。请核对实际收费分类。</p>
+                <p>
+                  {eu
+                    ? "服装等特定品类按实重分段计费（旺季服装免峰季加价）。"
+                    : "服装专表与佣金分开计算。请核对实际收费分类。"}
+                </p>
               )}
-              {p.cat === "鞋靴" && p.type === "auto" && (
+              {!eu && p.cat === "鞋靴" && p.type === "auto" && (
                 <p>鞋靴暂按普通表估算。可单独改配送费表，保留鞋靴佣金。</p>
               )}
               {compare.length > 0 && (
@@ -211,7 +269,7 @@ export function DeliveryInfo({
                       <tr>
                         <th>折后价</th>
                         <th>FBA</th>
-                        <th>海运上限</th>
+                        <th>{eu ? "卡航上限" : "海运上限"}</th>
                         <th>空运上限</th>
                       </tr>
                     </thead>
@@ -221,8 +279,8 @@ export function DeliveryInfo({
                           b = scenario(air, v);
                         return (
                           <tr key={v}>
-                            <td>{usd(v)}</td>
-                            <td>{usd((a ?? b)?.fba ?? previewFee(v))}</td>
+                            <td>{cur(v)}</td>
+                            <td>{cur((a ?? b)?.fba ?? previewFee(v))}</td>
                             <td>{yuan(a?.cap)}</td>
                             <td>{yuan(b?.cap)}</td>
                           </tr>
@@ -231,8 +289,8 @@ export function DeliveryInfo({
                     </tbody>
                   </table>
                   <p>
-                    海运 {sea?.c.target ?? "—"}% · 空运 {air?.c.target ?? "—"}%
-                    · 手填费用保持不变
+                    {eu ? "卡航" : "海运"} {sea?.c.target ?? "—"}% · 空运{" "}
+                    {air?.c.target ?? "—"}% · 手填费用保持不变
                   </p>
                 </>
               )}

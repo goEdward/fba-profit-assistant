@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { rateSchema } from "../rates";
+import { MARKETS, rateSchema, type Market } from "../rates";
 const amount = z.number().min(0).max(1e7),
   positive = amount.positive(),
   percent = amount.max(100),
@@ -76,10 +76,54 @@ export const settingsSchema = z.strictObject({
   days: amount.int().max(1500),
   util: amount,
   placement: amount.optional(),
+  vat: percent.optional(),
+  dsf: percent.max(20).optional(),
+  cep: z.boolean().optional(),
   rates: rateSchema.optional(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
-export function defaults(): Settings {
+export function defaults(market: Market = "US"): Settings {
+  if (market === "DE")
+    return {
+      allowItemEstimate: true,
+      routes: [
+        { ...channel("德国卡航", false, "sea"), method: "max", divisor: 6000 },
+        channel("德国空运", true, "air"),
+      ],
+      levels: [0, 10, 15, 20, 25, 30, 35, 40],
+      airLow: 20,
+      spread: 0,
+      dark: false,
+      ad: 0,
+      returns: 0,
+      loss: 0,
+      writeoff: 0,
+      days: 30,
+      util: 0,
+      vat: MARKETS.DE.defaultVat,
+      dsf: MARKETS.DE.defaultDsf,
+      cep: false,
+    };
+  if (market === "UK")
+    return {
+      allowItemEstimate: true,
+      routes: [
+        { ...channel("英国卡航", false, "sea"), method: "max", divisor: 6000 },
+        channel("英国空运", true, "air"),
+      ],
+      levels: [0, 10, 15, 20, 25, 30, 35, 40],
+      airLow: 20,
+      spread: 0,
+      dark: false,
+      ad: 0,
+      returns: 0,
+      loss: 0,
+      writeoff: 0,
+      days: 30,
+      util: 0,
+      vat: MARKETS.UK.defaultVat,
+      dsf: MARKETS.UK.defaultDsf,
+    };
   return {
     allowItemEstimate: true,
     routes: [
@@ -126,15 +170,16 @@ export const inputSchema = z.strictObject({
   fba: amount.optional(),
   storage: amount.optional(),
   placement: amount.optional(),
+  vat: percent.optional(),
   itemEstimate: z.boolean().optional(),
   approx: z.array(z.string()),
 });
 export type Input = z.infer<typeof inputSchema>;
-export const today = () =>
-  new Date().toLocaleDateString("sv-SE", { timeZone: "America/Los_Angeles" });
-export function base(): Omit<Input, "price"> {
+export const today = (market: Market = "US") =>
+  new Date().toLocaleDateString("sv-SE", { timeZone: MARKETS[market].tz });
+export function base(market: Market = "US"): Omit<Input, "price"> {
   return {
-    date: today(),
+    date: today(market),
     cat: "",
     type: "auto",
     shipping: 0,

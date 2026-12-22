@@ -1,17 +1,44 @@
+import type { Market } from "../rates";
 import type { Settings } from "./model";
-export type LocalRates = { ocean: number; air: number };
-export function applyRates(s: Settings, local?: LocalRates): Settings {
+export type MarketRates = { ocean: number; air: number };
+export type LocalRates = Partial<MarketRates> & {
+  DE?: Partial<MarketRates>;
+  UK?: Partial<MarketRates>;
+};
+export function applyRates(
+  s: Settings,
+  local?: LocalRates,
+  market: Market = "US",
+): Settings {
+  const pair = market === "US" ? local : local?.[market];
   if (
-    !local ||
+    !pair ||
     s.initialized ||
-    ![local.air, local.ocean].every((v) => Number.isFinite(v) && v > 0)
+    typeof pair.air !== "number" ||
+    typeof pair.ocean !== "number" ||
+    ![pair.air, pair.ocean].every((v) => Number.isFinite(v) && v > 0)
   )
     return s;
+  const seaName =
+    market === "DE" ? "德国卡航" : market === "UK" ? "英国卡航" : "美森海派";
+  const airName =
+    market === "DE" ? "德国空运" : market === "UK" ? "英国空运" : "空派";
+  const allUnpriced = s.routes.every(
+    (c) =>
+      c.perKg === undefined &&
+      c.perCube === undefined &&
+      c.method !== "fixed" &&
+      !c.carton,
+  );
+  const baseRoutes =
+    market !== "US" && allUnpriced
+      ? s.routes.filter((c) => c.id === "sea" || c.id === "air")
+      : s.routes;
   return {
     ...s,
     initialized: true,
     allowItemEstimate: s.allowItemEstimate ?? true,
-    routes: s.routes.map((c) => {
+    routes: baseRoutes.map((c) => {
       if (
         !["sea", "air"].includes(c.id) ||
         c.perKg !== undefined ||
@@ -23,10 +50,10 @@ export function applyRates(s: Settings, local?: LocalRates): Settings {
       const air = c.id === "air";
       return {
         ...c,
-        name: air ? "空派" : "美森海派",
+        name: air ? airName : seaName,
         method: "max",
         divisor: 6000,
-        perKg: air ? local.air : local.ocean,
+        perKg: air ? pair.air : pair.ocean,
       };
     }),
   };

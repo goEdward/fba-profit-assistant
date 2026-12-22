@@ -1,5 +1,70 @@
 import { z } from "zod";
-import data from "./US/2026-27.json";
+import usData from "./US/2026-27.json";
+import deData from "./DE/2026-27.json";
+import ukData from "./UK/2026-27.json";
+
+export type Market = "US" | "DE" | "UK";
+export type Currency = "USD" | "EUR" | "GBP";
+export const MARKETS: Record<
+  Market,
+  {
+    code: Market;
+    label: string;
+    short: string;
+    currency: Currency;
+    symbol: "$" | "€" | "£";
+    tz: string;
+    dateLabel: string;
+    hasPlacement: boolean;
+    defaultVat: number;
+    defaultDsf: number;
+    hasCep: boolean;
+  }
+> = {
+  US: {
+    code: "US",
+    label: "美国站",
+    short: "美国 US",
+    currency: "USD",
+    symbol: "$",
+    tz: "America/Los_Angeles",
+    dateLabel: "美西销售日",
+    hasPlacement: true,
+    defaultVat: 0,
+    defaultDsf: 0,
+    hasCep: false,
+  },
+  DE: {
+    code: "DE",
+    label: "德国站",
+    short: "德国 DE",
+    currency: "EUR",
+    symbol: "€",
+    tz: "Europe/Berlin",
+    dateLabel: "德国销售日",
+    hasPlacement: false,
+    defaultVat: 19,
+    defaultDsf: 0,
+    hasCep: true,
+  },
+  UK: {
+    code: "UK",
+    label: "英国站",
+    short: "英国 UK",
+    currency: "GBP",
+    symbol: "£",
+    tz: "Europe/London",
+    dateLabel: "英国销售日",
+    hasPlacement: false,
+    defaultVat: 20,
+    defaultDsf: 2,
+    hasCep: false,
+  },
+};
+export const SUPPORTED_MARKETS: readonly Market[] = ["US", "DE", "UK"];
+export const isSupportedMarket = (m?: string): m is Market =>
+  m === "US" || m === "DE" || m === "UK";
+
 const n = z.number().min(0).max(1e6),
   pos = n.positive(),
   pct = n.max(100);
@@ -13,8 +78,8 @@ const table = z.object({
   bulky: z.array(z.array(pair).length(3)).length(4),
 });
 const common = z.object({
-  market: z.literal("US"),
-  currency: z.literal("USD"),
+  market: z.enum(["US", "DE", "UK"]),
+  currency: z.enum(["USD", "EUR", "GBP"]),
   from: z.iso.date(),
   to: z.iso.date(),
   checked: z.iso.date(),
@@ -26,8 +91,9 @@ const band = z
   .refine((a) =>
     a.every(([v, p], i) => p <= 100 && v > 0 && (!i || v > a[i - 1][0])),
   );
-const delivery = common.extend({
+const usDelivery = common.extend({
   type: z.literal("delivery"),
+  scheme: z.literal("us").optional(),
   peak: z.boolean(),
   sizeSource: z.url(),
   lowSource: z.url(),
@@ -44,6 +110,73 @@ const delivery = common.extend({
   clothes: table,
   danger: table,
 });
+const euEnvelope = z.object({
+  name: z.string().min(1),
+  maxCm: triple,
+  maxG: pos,
+  lowFee: pos,
+  fee: pos,
+});
+const euLowParcel = z.object({
+  name: z.string().min(1),
+  maxCm: triple,
+  maxG: pos,
+  fee: pos,
+});
+const euParcel = z.object({
+  name: z.string().min(1),
+  maxCm: triple,
+  maxUnitG: pos,
+  maxDimG: pos,
+  tiers: z
+    .array(z.tuple([pos, pos]))
+    .min(1)
+    .refine((a) => a.every(([g], i) => !i || g > a[i - 1][0])),
+});
+const euSelectedParcel = z.object({
+  name: z.string().min(1),
+  maxCm: triple,
+  maxUnitG: pos,
+  baseFee: pos,
+  stepFee: n,
+});
+const euOversize = z.object({
+  name: z.string().min(1),
+  maxCm: triple.optional(),
+  maxLongest: pos.optional(),
+  maxGirth: pos.optional(),
+  minUnitG: n.optional(),
+  maxUnitG: pos,
+  maxDimG: pos.optional(),
+  baseG: pos,
+  baseFee: pos,
+  perKg: n,
+  special: z.boolean().optional(),
+  specialTiers: z.array(z.tuple([pos, pos])).optional(),
+});
+const euDelivery = common.extend({
+  type: z.literal("delivery"),
+  scheme: z.literal("eu"),
+  peak: z.boolean(),
+  sizeSource: z.url(),
+  lowSource: z.url(),
+  lowMax: pos,
+  lowRestrictedMax: pos,
+  lowRestrictedCats: z.array(z.string()),
+  selectedCats: z.array(z.string()),
+  divisor: pos,
+  dangerAdd: n,
+  cepDiscount: n,
+  envelopes: z.array(euEnvelope).min(1),
+  lowParcels: z.array(euLowParcel).min(1),
+  parcels: z.array(euParcel).min(1),
+  selectedParcels: z.array(euSelectedParcel).min(1),
+  apparelParcels: z.array(euSelectedParcel).min(1).optional(),
+  oversize: z.array(euOversize).min(1),
+});
+export type UsDeliveryRule = z.infer<typeof usDelivery>;
+export type EuDeliveryRule = z.infer<typeof euDelivery>;
+const delivery = z.union([usDelivery, euDelivery]);
 const dates = (a: { from: string; to: string }[]) =>
   a.every((x, i) => x.from <= x.to && (!i || x.from > a[i - 1].to));
 const placementRows = z
@@ -65,7 +198,7 @@ export const rateSchema = z.strictObject({
     .default([]),
   storageSize: z
     .array(
-      delivery
+      usDelivery
         .pick({
           market: true,
           currency: true,
@@ -97,9 +230,13 @@ export const rateSchema = z.strictObject({
       common.extend({
         type: z.literal("storage"),
         unified: z.boolean(),
+        volumeUnit: z.enum(["ft3", "m3"]).optional(),
         base: pair,
         peak: pair,
+        fashionBase: n.optional(),
+        fashionPeak: n.optional(),
         danger: z.tuple([n, n, n, n]),
+        dangerRate: z.tuple([n, n, n, n]).optional(),
         fashion: z.array(z.string()),
         age: z
           .array(z.tuple([pos, n, n, n]))
@@ -120,6 +257,7 @@ export const rateSchema = z.strictObject({
             mode: z.enum(["whole", "parts"]),
             bands: band,
             percent: pct,
+            tail: z.tuple([pos, pct]).optional(),
           }),
         ),
       }),
@@ -128,7 +266,14 @@ export const rateSchema = z.strictObject({
     .refine(dates),
 });
 export type Rates = z.infer<typeof rateSchema>;
-export const builtin = rateSchema.parse(data);
+export const builtin = rateSchema.parse(usData);
+export const builtins: Record<Market, Rates> = {
+  US: builtin,
+  DE: rateSchema.parse(deData),
+  UK: rateSchema.parse(ukData),
+};
+export const builtinFor = (market: Market = "US") => builtins[market];
+export const ratesMarket = (r: Rates): Market => r.delivery[0]?.market ?? "US";
 export function at<T extends { from: string; to: string }>(
   list: T[],
   date: string,

@@ -1,5 +1,6 @@
+import type { Currency } from "../rates";
 import { enqueue } from "../storage/changes";
-import { refresh, type FX } from "../storage/fx";
+import { fxKey, refresh, type FX } from "../storage/fx";
 const product = (url?: string) =>
   /^https:\/\/(?:www\.|smile\.)?amazon\.(?:com|co\.uk|de|it|es|fr)\/(?:[^?#]*\/)?(?:dp|gp\/product|gp\/aw\/d|product)\/[a-z0-9]{10}(?:[/?#]|$)/i.test(
     url ?? "",
@@ -87,9 +88,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true;
   }
   if (msg?.kind === "fx") {
+    const currency: Currency =
+      msg.currency === "EUR" || msg.currency === "GBP" ? msg.currency : "USD";
+    const key = fxKey(currency);
     chrome.storage.local
-      .get("fx")
-      .then((s) => refresh(s.fx as FX | undefined, !!msg.force))
+      .get(key)
+      .then((s) => refresh(s[key] as FX | undefined, !!msg.force, currency))
       .then(reply)
       .catch(() => reply(null));
     return true;

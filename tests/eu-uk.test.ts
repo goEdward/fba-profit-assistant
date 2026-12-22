@@ -1,0 +1,452 @@
+import { describe, it, expect } from "vitest";
+import { JSDOM } from "jsdom";
+import { extract } from "../src/extraction/amazon";
+import { feeCategory, resolveCategory } from "../src/extraction/category";
+import { builtinFor, MARKETS, ratesMarket } from "../src/rates";
+import {
+  commission,
+  delivery,
+  placementEstimate,
+  seasonalFees,
+  storage,
+  weightBand,
+} from "../src/calculations/fees";
+import { quote } from "../src/calculations/profit";
+import { base, defaults, settingsKey, type Input } from "../src/storage/model";
+import { fxKey } from "../src/storage/fx";
+import { applyRates } from "../src/storage/personal";
+
+const doc = (body: string, url: string) =>
+  new JSDOM(`<!doctype html><body>${body}</body>`, { url }).window.document;
+
+const deRates = builtinFor("DE");
+const ukRates = builtinFor("UK");
+
+describe("DE/UK rate cards & defaults", () => {
+  it("loads official DE and UK rate cards with zero placement fees", () => {
+    expect(ratesMarket(deRates)).toBe("DE");
+    expect(ratesMarket(ukRates)).toBe("UK");
+    expect(deRates.placement).toEqual([]);
+    expect(ukRates.placement).toEqual([]);
+    expect(MARKETS.DE.hasPlacement).toBe(false);
+    expect(MARKETS.UK.hasPlacement).toBe(false);
+    expect(MARKETS.US.hasPlacement).toBe(true);
+    expect(defaults("DE")).toMatchObject({ vat: 19, dsf: 0, cep: false });
+    expect(defaults("UK")).toMatchObject({ vat: 20, dsf: 2 });
+    expect(defaults("UK").cep).toBeUndefined();
+    expect(defaults("US").vat).toBeUndefined();
+    expect(defaults("US").dsf).toBeUndefined();
+    expect(settingsKey("US")).toBe("config:US");
+    expect(settingsKey("DE")).toBe("config:DE");
+    expect(settingsKey("UK")).toBe("config:UK");
+    expect(fxKey("USD")).toBe("fx");
+    expect(fxKey("EUR")).toBe("fx:EUR");
+    expect(fxKey("GBP")).toBe("fx:GBP");
+  });
+
+  it("applies market-specific local rates without affecting US", () => {
+    const local = { ocean: 12, air: 48, DE: { ocean: 16, air: 56 }, UK: { ocean: 18, air: 60 } };
+    const us = applyRates(defaults("US"), local, "US");
+    const de = applyRates(defaults("DE"), local, "DE");
+    const uk = applyRates(defaults("UK"), local, "UK");
+    expect(us.routes[0].perKg).toBe(12);
+    expect(de.routes[0].perKg).toBe(16);
+    expect(uk.routes[0].perKg).toBe(18);
+    expect(de.routes[1].perKg).toBe(56);
+    expect(uk.routes[1].perKg).toBe(60);
+  });
+});
+
+describe("DE/UK DOM extraction & categories", () => {
+  it("extracts DE German price formats, specs, BSR, and fulfillment", () => {
+    const a = extract(
+      doc(
+        `<input id="ASIN" value="B0DE000001">
+        <div id="corePrice_feature_div"><span class="a-price priceToPay"><span class="a-offscreen">1.299,99 €</span></span></div>
+        <div id="wayfinding-breadcrumbs_feature_div"><a>Küche, Haushalt &amp; Wohnen</a><a>Kochen &amp; Backen</a></div>
+        <div id="detailBullets_feature_div">
+          <li>Paketabmessungen : 30,5 x 20,0 x 10,5 Zentimeter; 1,25 Kilogramm</li>
+          <li>Amazon Bestseller-Rang: Nr. 1.234 in Küche, Haushalt &amp; Wohnen (Siehe Top 100 in Küche, Haushalt &amp; Wohnen) Nr. 15 in Bratpfannen</li>
+        </div>
+        <div id="tabular-buybox"><div tabular-attribute-name="Versandt von"><span class="tabular-buybox-text">Amazon</span></div></div>`,
+        "https://www.amazon.de/dp/B0DE000001",
+      ),
+    )!;
+    expect(a.market).toBe("DE");
+    expect(a.currency).toBe("EUR");
+    expect(a.price).toBe(1299.99);
+    expect(a.specs).toMatchObject({ l: 30.5, w: 20, h: 10.5, kg: 1.25 });
+    expect(a.bsr).toEqual(["Küche, Haushalt & Wohnen", "Bratpfannen"]);
+    expect(a.fulfillment).toBe("Amazon 配送");
+    expect(resolveCategory(a.category, a.bsr, "DE").automatic).toBe("厨房用品");
+  });
+
+  it("extracts UK GBP price, Parcel Dimensions, Boxed-product Weight, and BSR", () => {
+    const a = extract(
+      doc(
+        `<input id="ASIN" value="B0UK000001">
+        <div id="corePrice_feature_div"><span class="a-price priceToPay"><span class="a-offscreen">£19.99</span></span></div>
+        <div id="wayfinding-breadcrumbs_feature_div"><a>Home &amp; Kitchen</a><a>Home Accessories</a><a>Candles</a></div>
+        <table id="prodDetails">
+          <tr><th>Parcel Dimensions</th><td>24 x 16 x 6 centimetres</td></tr>
+          <tr><th>Boxed-product Weight</th><td>320 g</td></tr>
+          <tr><th>Best Sellers Rank</th><td>452 in Home &amp; Kitchen (See Top 100 in Home &amp; Kitchen) 12 in Candles</td></tr>
+        </table>
+        <div id="tabular-buybox"><div tabular-attribute-name="Dispatches from"><span class="tabular-buybox-text">Amazon.co.uk</span></div></div>`,
+        "https://www.amazon.co.uk/dp/B0UK000001",
+      ),
+    )!;
+    expect(a.market).toBe("UK");
+    expect(a.currency).toBe("GBP");
+    expect(a.price).toBe(19.99);
+    expect(a.specs).toMatchObject({ l: 24, w: 16, h: 6, kg: 0.32 });
+    expect(a.bsr).toEqual(["Home & Kitchen", "Candles"]);
+    expect(a.fulfillment).toBe("Amazon 配送");
+    expect(resolveCategory(a.category, a.bsr, "UK").automatic).toBe("家居用品");
+  });
+
+  it("reads DE/UK specs inside collapsed Voyager #prodDetails expander sections", () => {
+    const a = extract(
+      doc(
+        `<input id="ASIN" value="B008YETL18">
+        <div id="corePrice_feature_div"><span class="a-price apex-pricetopay-value"><span class="a-offscreen">11,49 €</span></span></div>
+        <div id="prodDetails">
+          <div id="productDetails_expanderSectionTables">
+            <div data-expanded="false" class="a-expander-content a-expander-extend-content" style="display:none">
+              <table class="a-keyvalue prodDetTable">
+                <tr><th>Item Weight</th><td>500 g</td></tr>
+                <tr><th>Product Dimensions</th><td>10 x 6 x 20 cm</td></tr>
+              </table>
+            </div>
+          </div>
+        </div>`,
+        "https://www.amazon.de/dp/B008YETL18",
+      ),
+    )!;
+    expect(a.price).toBe(11.49);
+    expect(a.specs).toMatchObject({ iteml: 10, itemw: 6, itemh: 20, itemKg: 0.5 });
+  });
+
+  it("rejects mismatched currency on UK and DE storefronts", () => {
+    const ukUsd = extract(
+      doc(
+        `<div id="corePrice_feature_div"><span class="a-price priceToPay"><span class="a-offscreen">$19.99</span></span></div>`,
+        "https://www.amazon.co.uk/dp/B0UK000002",
+      ),
+    )!;
+    expect(ukUsd.price).toBeUndefined();
+    expect(ukUsd.displayPrice).toBe("$19.99");
+
+    const deGbp = extract(
+      doc(
+        `<div id="corePrice_feature_div"><span class="a-price priceToPay"><span class="a-offscreen">£15.00</span></span></div>`,
+        "https://www.amazon.de/dp/B0DE000002",
+      ),
+    )!;
+    expect(deGbp.price).toBeUndefined();
+    expect(deGbp.displayPrice).toBe("£15.00");
+  });
+
+  it("maps DE/UK categories accurately including VMS, Home Textiles, Pet Food, Clothing", () => {
+    expect(feeCategory("Drogerie & Körperpflege › Vitamine & Nahrungsergänzung", "DE")).toBe("营养保健");
+    expect(feeCategory("Drogerie & Körperpflege › Hautpflege", "DE")).toBe("美容健康");
+    expect(feeCategory("Küche, Haushalt & Wohnen › Bettwäsche", "DE")).toBe("家居织物");
+    expect(feeCategory("Küche, Haushalt & Wohnen › Wohnaccessoires", "DE")).toBe("家居用品");
+    expect(feeCategory("Küche, Haushalt & Wohnen", "DE")).toBe("");
+    expect(feeCategory("Haustier › Hunde › Futter", "DE")).toBe("宠物食品服饰");
+    expect(feeCategory("Haustier › Hunde › Spielzeug", "DE")).toBe("宠物普通");
+    expect(feeCategory("Mode › Damen › Bekleidung › Jacken", "DE")).toBe("服装配饰");
+    expect(feeCategory("Baumarkt › Handwerkzeug", "DE")).toBe("工具家装");
+    expect(feeCategory("Fashion › Women › Shoes › Boots", "UK")).toBe("鞋靴");
+    expect(feeCategory("DIY & Tools › Power Tools", "UK")).toBe("工具家装");
+    expect(feeCategory("Electronics & Photo › Accessories › Cables", "UK")).toBe("电子配件");
+    expect(feeCategory("Computers & Accessories › Monitors", "UK")).toBe("电脑");
+  });
+});
+
+describe("DE/UK FBA delivery, referral, and storage engines", () => {
+  const deItem = (over: Partial<Input> = {}): Input => ({
+    ...base("DE"),
+    date: "2026-06-01",
+    price: 25,
+    cat: "家居用品",
+    l: 28,
+    w: 24,
+    h: 8,
+    kg: 0.35,
+    ...over,
+  });
+
+  const ukItem = (over: Partial<Input> = {}): Input => ({
+    ...base("UK"),
+    date: "2026-06-01",
+    price: 25,
+    cat: "家居用品",
+    l: 28,
+    w: 24,
+    h: 8,
+    kg: 0.35,
+    ...over,
+  });
+
+  it("computes DE envelopes, low-price thresholds, CEP discount, and fuel surcharges", () => {
+    // Light envelope 20g, price €15 (low-price) before fuel (Mar 2026) -> €1.87 DE Only, €1.61 CEP
+    const envLow = delivery(
+      deItem({ date: "2026-03-01", price: 15, l: 20, w: 15, h: 2, kg: 0.02 }),
+      deRates,
+    );
+    expect(envLow.name).toBe("轻型信封");
+    expect(envLow.low).toBe(true);
+    expect(envLow.fee).toBe(1.87);
+    expect(envLow.fuel).toBe(0);
+    expect(envLow.total).toBe(1.87);
+
+    const envLowCep = delivery(
+      deItem({ date: "2026-03-01", price: 15, l: 20, w: 15, h: 2, kg: 0.02 }),
+      deRates,
+      undefined,
+      { cep: true },
+    );
+    expect(envLowCep.fee).toBe(1.61);
+    expect(envLowCep.cepApplied).toBe(true);
+
+    // Same envelope at €25 (non-low-price) in May 2026 (1.5% fuel) -> €2.33 + 1.5% = €2.36
+    const envStd = delivery(
+      deItem({ date: "2026-05-01", price: 25, l: 20, w: 15, h: 2, kg: 0.02 }),
+      deRates,
+    );
+    expect(envStd.low).toBe(false);
+    expect(envStd.fee).toBe(2.33);
+    expect(envStd.fuel).toBe(0.03);
+    expect(envStd.total).toBe(2.36);
+
+    // Restricted category (Beauty) at €15 -> NOT low-price (restricted to ≤€11 in 2026)
+    // 18x14x7 cm -> dimG = 352.8g <= 400g, outside 33x23x6 envelope -> Small Parcel ≤400g = €3.39
+    const restricted = delivery(
+      deItem({ date: "2026-03-01", price: 15, cat: "美容健康", l: 18, w: 14, h: 7, kg: 0.35 }),
+      deRates,
+    );
+    expect(restricted.low).toBe(false);
+    expect(restricted.excluded).toBe(true);
+    expect(restricted.fee).toBe(3.39); // Small Parcel ≤400g non-low-price
+
+    // Same Beauty item at €11 -> Low-Price Small Parcel ≤400g = €3.25
+    const restrictedLow = delivery(
+      deItem({ date: "2026-03-01", price: 11, cat: "美容健康", l: 18, w: 14, h: 7, kg: 0.35 }),
+      deRates,
+    );
+    expect(restrictedLow.low).toBe(true);
+    expect(restrictedLow.fee).toBe(3.25);
+
+    // Nov 2026 Festive Peak + 2% fuel surcharge
+    const peakStd = delivery(
+      deItem({ date: "2026-11-15", price: 25, l: 18, w: 14, h: 7, kg: 0.35 }),
+      deRates,
+    );
+    expect(peakStd.fee).toBe(3.6); // Festive peak Small Parcel ≤400g
+    expect(peakStd.fuel).toBe(0.07); // 2% of 3.60 = 0.072 -> 0.07
+    expect(peakStd.total).toBe(3.67);
+    expect(weightBand(peakStd).label).toContain("400 g");
+  });
+
+  it("applies EU Selected Categories per-100g pricing & Festive Peak apparel exemption", () => {
+    // DE Apparel Small Parcel 1 (35x25x7, outside 33x23x6 envelope), 350g -> 100g base + 3x100g steps
+    // Peak (Nov 2026) apparel exempt -> uses non-peak €3.30 + 3 * €0.05 = €3.45!
+    const peakApparel = delivery(
+      deItem({ date: "2026-11-15", price: 30, cat: "服装配饰", l: 30, w: 24, h: 7, kg: 0.35 }),
+      deRates,
+    );
+    expect(peakApparel.name).toBe("服装小包裹 1");
+    expect(peakApparel.fee).toBe(3.45);
+    expect(peakApparel.fuel).toBe(0.07);
+
+    // Non-apparel Selected Category (Shoes) in Peak -> pays peak €3.51 + 3 * €0.05 = €3.66
+    const peakShoes = delivery(
+      deItem({ date: "2026-11-15", price: 30, cat: "鞋靴", l: 30, w: 24, h: 7, kg: 0.35 }),
+      deRates,
+    );
+    expect(peakShoes.name).toBe("特定品类小包裹 1");
+    expect(peakShoes.fee).toBe(3.66);
+  });
+
+  it("computes UK delivery, dim weight /5000, dangerous goods, and oversize", () => {
+    // UK Small Parcel dim weight: 35*25*10/5000 = 1.75 kg = 1750 g > 500 g unit weight -> ≤1900 g tier (£3.25)
+    const dimParcel = delivery(
+      ukItem({ date: "2026-03-01", price: 30, l: 35, w: 25, h: 10, kg: 0.5 }),
+      ukRates,
+    );
+    expect(dimParcel.name).toBe("小包裹");
+    expect(dimParcel.fee).toBe(3.25);
+
+    // Dangerous goods adds £0.10
+    const dgParcel = delivery(
+      ukItem({ date: "2026-03-01", price: 30, type: "danger", l: 35, w: 25, h: 10, kg: 0.5 }),
+      ukRates,
+    );
+    expect(dgParcel.fee).toBe(3.35);
+
+    // UK Low-Price Small Parcel ≤400g at £18 in Nov 2026 (Low-Price exempt from peak: £2.70 + 2% fuel = £2.75)
+    const ukLow = delivery(
+      ukItem({ date: "2026-11-15", price: 18, l: 18, w: 14, h: 7, kg: 0.35 }),
+      ukRates,
+    );
+    expect(ukLow.low).toBe(true);
+    expect(ukLow.fee).toBe(2.7);
+    expect(ukLow.fuel).toBe(0.05);
+    expect(ukLow.total).toBe(2.75);
+
+    // UK Standard Small Parcel ≤400g at £25 in Nov 2026 (Festive Peak £3.11 + 2% fuel = £3.17)
+    const ukPeakStd = delivery(
+      ukItem({ date: "2026-11-15", price: 25, l: 18, w: 14, h: 7, kg: 0.35 }),
+      ukRates,
+    );
+    expect(ukPeakStd.low).toBe(false);
+    expect(ukPeakStd.fee).toBe(3.11);
+    expect(ukPeakStd.fuel).toBe(0.06);
+    expect(ukPeakStd.total).toBe(3.17);
+
+    // DE Special Oversize does NOT receive CEP discount
+    const specialDe = delivery(
+      deItem({ date: "2026-03-01", price: 200, l: 180, w: 40, h: 40, kg: 25 }),
+      deRates,
+      undefined,
+      { cep: true },
+    );
+    expect(specialDe.name).toBe("特殊大件");
+    expect(specialDe.fee).toBe(21.3);
+    expect(specialDe.cepApplied).toBe(false);
+  });
+
+  it("computes DE & UK tiered referral fees including Clothing tail and minimums", () => {
+    // DE Clothing: ≤€15 -> 5%, ≤€20 -> 10%, €20-45 -> 15%, >€45 -> 15% up to 45 + 7% above 45
+    expect(commission(15, "服装配饰", deRates, "2026-06-01")).toBe(0.75);
+    expect(commission(20, "服装配饰", deRates, "2026-06-01")).toBe(2.0);
+    expect(commission(40, "服装配饰", deRates, "2026-06-01")).toBe(6.0);
+    expect(commission(65, "服装配饰", deRates, "2026-06-01")).toBe(8.15); // 45*15% + 20*7% = 6.75 + 1.40
+
+    // UK Clothing tail threshold is £40
+    expect(commission(60, "服装配饰", ukRates, "2026-06-01")).toBe(7.4); // 40*15% + 20*7% = 6.00 + 1.40
+
+    // Home 8% ≤20, 15% >20; min €0.30 / £0.25
+    expect(commission(20, "家居用品", deRates, "2026-06-01")).toBe(1.6);
+    expect(commission(20.01, "家居用品", deRates, "2026-06-01")).toBe(3.0);
+    expect(commission(2, "家居用品", deRates, "2026-06-01")).toBe(0.3);
+    expect(commission(2, "家居用品", ukRates, "2026-06-01")).toBe(0.25);
+
+    // VMS & Grocery 5% ≤10, 15% >10
+    expect(commission(10, "营养保健", deRates, "2026-06-01")).toBe(0.5);
+    expect(commission(12, "营养保健", deRates, "2026-06-01")).toBe(1.8);
+  });
+
+  it("computes DE m³ and UK ft³ monthly storage with fashion discounts", () => {
+    // 25 x 20 x 10 cm = 5000 cm³ = 0.005 m³
+    // 31 days in July 2026 (non-peak): DE standard = €27.54/m³/month -> 0.005 * 27.54 = €0.1377
+    const deStd = storage(
+      deItem({ date: "2026-08-01", l: 25, w: 20, h: 10, kg: 0.5 }),
+      deRates,
+      31,
+      0,
+    );
+    expect(deStd.cost).toBeCloseTo(0.005 * 27.54, 4);
+
+    // DE Fashion discount in July: €19.99/m³/month
+    const deFashion = storage(
+      deItem({ date: "2026-08-01", cat: "服装配饰", l: 25, w: 20, h: 10, kg: 0.5 }),
+      deRates,
+      31,
+      0,
+    );
+    expect(deFashion.cost).toBeCloseTo(0.005 * 19.99, 4);
+
+    // UK ft³ storage in July: £0.76/ft³/month
+    const cuFt = (25 * 20 * 10) / 30.48 ** 3;
+    const ukStd = storage(
+      ukItem({ date: "2026-08-01", l: 25, w: 20, h: 10, kg: 0.5 }),
+      ukRates,
+      31,
+      0,
+    );
+    expect(ukStd.cost).toBeCloseTo(cuFt * 0.76, 4);
+  });
+
+  it("calculates full DE & UK quotes with VAT, UK 2% DSF, zero placement, and breakEven", () => {
+    expect(placementEstimate(deItem(), deRates)).toBeUndefined();
+    expect(placementEstimate(ukItem(), ukRates)).toBeUndefined();
+
+    const deSettings = defaults("DE");
+    deSettings.routes[0].method = "max";
+    deSettings.routes[0].perKg = 15;
+    const qDe = quote(
+      deItem({ date: "2026-11-15", price: 19.99, buy: 25 }),
+      deSettings,
+      deRates,
+      deSettings.routes[0],
+      7.8,
+    );
+    expect(qDe.placement).toBe(0);
+    expect(qDe.vatCost).toBeCloseTo((19.99 * 19) / 119, 6);
+    expect(qDe.dsfCost).toBe(0);
+    expect(qDe.actual).toBeDefined();
+    expect(qDe.breakEven).toBeGreaterThan(0);
+    expect(qDe.cap(20)).toBeGreaterThan(0);
+
+    // Per-item reduced VAT override (7% DE reduced rate) increases purchase cap
+    const qDeReduced = quote(
+      deItem({ date: "2026-11-15", price: 19.99, vat: 7, buy: 25 }),
+      deSettings,
+      deRates,
+      deSettings.routes[0],
+      7.8,
+    );
+    expect(qDeReduced.vatCost).toBeCloseTo((19.99 * 7) / 107, 6);
+    expect(qDeReduced.cap(20)).toBeGreaterThan(qDe.cap(20));
+
+    // UK includes 20% VAT + 2% DSF on (referral + fba)
+    const ukSettings = defaults("UK");
+    ukSettings.routes[0].method = "max";
+    ukSettings.routes[0].perKg = 16;
+    const qUk = quote(
+      ukItem({ date: "2026-11-15", price: 24.99, buy: 30 }),
+      ukSettings,
+      ukRates,
+      ukSettings.routes[0],
+      9.2,
+    );
+    expect(qUk.placement).toBe(0);
+    expect(qUk.vatCost).toBeCloseTo((24.99 * 20) / 120, 6);
+    expect(qUk.dsfCost).toBeCloseTo((qUk.referral + qUk.fba) * 0.02, 6);
+    expect(qUk.actual).toBeDefined();
+    expect(qUk.cap(20)).toBeGreaterThan(0);
+
+    // Seasonal fees returns all periods including 2026 peak & 2027 baseline
+    const seasons = seasonalFees(deItem({ date: "2026-11-15" }), deRates, "2026-11-15");
+    expect(seasons.length).toBeGreaterThanOrEqual(4);
+    expect(seasons.filter((s) => s.selected).length).toBe(1);
+  });
+
+  it("defaults DE & UK to 卡航 + 空运 two-channel layout and applies per-market local rates", () => {
+    const deDef = defaults("DE");
+    expect(deDef.routes.map((r) => [r.id, r.name, r.method])).toEqual([
+      ["sea", "德国卡航", "max"],
+      ["air", "德国空运", "max"],
+    ]);
+    const deInit = applyRates(deDef, { DE: { ocean: 25, air: 50 } }, "DE");
+    expect(deInit.initialized).toBe(true);
+    expect(deInit.routes.map((r) => [r.name, r.perKg, r.divisor])).toEqual([
+      ["德国卡航", 25, 6000],
+      ["德国空运", 50, 6000],
+    ]);
+
+    const ukDef = defaults("UK");
+    expect(ukDef.routes.map((r) => [r.id, r.name, r.method])).toEqual([
+      ["sea", "英国卡航", "max"],
+      ["air", "英国空运", "max"],
+    ]);
+    const ukInit = applyRates(ukDef, { UK: { ocean: 25, air: 48 } }, "UK");
+    expect(ukInit.initialized).toBe(true);
+    expect(ukInit.routes.map((r) => [r.name, r.perKg, r.divisor])).toEqual([
+      ["英国卡航", 25, 6000],
+      ["英国空运", 48, 6000],
+    ]);
+  });
+});

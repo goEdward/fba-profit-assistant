@@ -8,15 +8,23 @@ import {
   type Settings,
   type Route,
 } from "../storage/model";
-import { builtin, rateSchema } from "../rates";
+import {
+  builtinFor,
+  MARKETS,
+  rateSchema,
+  ratesMarket,
+  type Market,
+} from "../rates";
 import { Num, Group, saveFile } from "./controls";
 import { type FX } from "../storage/fx";
 type Set = (s: Settings) => void;
 function Channel({
+  market,
   c,
   set,
   remove,
 }: {
+  market: Market;
   c: Route;
   set: (v: Route) => void;
   remove: () => void;
@@ -26,7 +34,10 @@ function Channel({
     <Num label={label} value={c[k] as number} set={(n) => patch({ [k]: n })} />
   );
   return (
-    <Group title={c.name || "未命名"} note={"US · " + (c.target ?? "—") + "%"}>
+    <Group
+      title={c.name || "未命名"}
+      note={market + " · " + (c.target ?? "—") + "%"}
+    >
       <div className="grid">
         <label>
           名称
@@ -41,7 +52,7 @@ function Channel({
             value={c.kind}
             onChange={(e) => patch({ kind: e.target.value as Route["kind"] })}
           >
-            <option value="sea">海运</option>
+            <option value="sea">{market === "US" ? "海运" : "卡航"}</option>
             <option value="air">空运</option>
           </select>
         </label>
@@ -139,6 +150,7 @@ function Channel({
   );
 }
 export function Preferences({
+  market = "US",
   importCommon,
   sku,
   s,
@@ -147,6 +159,7 @@ export function Preferences({
   refresh,
   status,
 }: {
+  market?: Market;
   importCommon: (s: Settings) => Promise<void>;
   sku: string;
   s: Settings;
@@ -155,6 +168,8 @@ export function Preferences({
   refresh: () => void;
   status: string;
 }) {
+  const meta = MARKETS[market];
+  const sym = meta.symbol;
   const patch = (v: Partial<Settings>) => set({ ...s, ...v });
   const field = (k: keyof Settings, label: string, hint?: string) => (
     <Num
@@ -166,7 +181,7 @@ export function Preferences({
   );
   const [error, err] = useState(""),
     [level, edit] = useState<number>();
-  const rates = s.rates ?? builtin;
+  const rates = s.rates ?? builtinFor(market);
   const upload = (config: boolean) => (
     <label className="button">
       导入{config ? "配置" : "费率"}
@@ -184,23 +199,25 @@ export function Preferences({
             if (f.size > 2000000) throw Error();
             const obj = JSON.parse(await f.text());
             if (config) {
-              if (obj.market !== "US" || obj.version !== 1) throw Error();
+              if (obj.market !== market || obj.version !== 1) throw Error();
               const imported = settingsSchema.parse(obj.settings);
               await importCommon({
                 ...imported,
                 estimatePreferenceSet: imported.allowItemEstimate !== undefined,
               });
             } else {
+              const parsedRates = rateSchema.parse(obj);
+              if (ratesMarket(parsedRates) !== market) throw Error();
               const before = splitSettings(s).common;
               const after = settingsSchema.parse({
                 ...before,
-                rates: rateSchema.parse(obj),
+                rates: parsedRates,
               });
-              await commit({ type: "settings", before, after, sku: "" });
+              await commit({ type: "settings", before, after, sku: "", market });
             }
             err("已导入并保存 · 请复核来源");
           } catch {
-            err("导入或保存失败，检查 JSON、日期范围、金额及存储空间");
+            err("导入或保存失败，检查 JSON、站点、日期范围、金额及存储空间");
           }
         }}
       />
@@ -208,14 +225,16 @@ export function Preferences({
   );
   return (
     <>
-      <Group title="物流渠道" open note="美国 · CNY">
+      <Group title="物流渠道" open note={meta.short.split(" ")[0] + " · CNY"}>
         <p>
-          报价按本机预设或手填，请核对。首个海运、空运渠道用于主卡。报价和计费模式全站通用。装箱参数及手填单件头程
+          报价按本机预设或手填，请核对。首个{market === "US" ? "海运" : "卡航"}
+          、空运渠道用于主卡。报价和计费模式本站点通用。装箱参数及手填单件头程
           {sku ? "仅保存到 " + sku : "在手动测算时临时使用"}。
         </p>
         {s.routes.map((c, i) => (
           <Channel
             key={c.id}
+            market={market}
             c={c}
             set={(v) =>
               patch({ routes: s.routes.map((x, j) => (j === i ? v : x)) })
@@ -224,12 +243,14 @@ export function Preferences({
           />
         ))}
         <div className="buttons">
-          {["海运", "空运"].map((x, i) => (
+          {[market === "US" ? "海运" : "卡航", "空运"].map((x, i) => (
             <button
               key={x}
-              onClick={() =>
-                patch({ routes: [...s.routes, channel("新增" + x, !!i)] })
-              }
+              onClick={() => {
+                const next = channel("新增" + x, !!i);
+                if (!i && market !== "US") next.method = "max";
+                patch({ routes: [...s.routes, next] });
+              }}
             >
               ＋ {x}
             </button>
@@ -249,7 +270,7 @@ export function Preferences({
         />
         缺包装时自动用商品自身规格估算缺项并提示
       </label>
-      <Group title="汇率与成本预设" open note="估算 · US">
+      <Group title="汇率与成本预设" open note={"估算 · " + market}>
         <p>
           Frankfurter ·{" "}
           {fx
@@ -262,20 +283,42 @@ export function Preferences({
           {status} <button onClick={refresh}>刷新</button>
         </p>
         <div className="grid">
-          {field("fx", "结算汇率 ¥ / $", "自动")}
+          {field("fx", "结算汇率 ¥ / " + sym, "自动")}
           {field("spread", "汇损及手续费 %")}
-          {field("placement", "入库配置 $ / 件", "需确认")}
+          {meta.hasPlacement && field("placement", "入库配置 $ / 件", "需确认")}
+          {!meta.hasPlacement &&
+            field("vat", "VAT 税率 %", String(meta.defaultVat))}
+          {!meta.hasPlacement &&
+            field("dsf", "数字服务费 DSF %", String(meta.defaultDsf))}
           {field("days", "预计仓储天数")}
-          {field("util", "旧制利用率附加 $/ft³/月")}
+          {field(
+            "util",
+            (meta.hasPlacement ? "旧制利用率附加 " : "仓储附加 ") +
+              sym +
+              "/" +
+              (market === "DE" ? "m³" : "ft³") +
+              "/月",
+          )}
           {field("ad", "广告 TACOS %")}
           {field("returns", "退货率 %")}
           {field("loss", "每笔退货损失 ¥")}
           {field("writeoff", "另损采购价 %")}
           {field("airLow", "空运参考利润率 %")}
         </div>
+        {meta.hasCep && (
+          <label>
+            <input
+              type="checkbox"
+              checked={!!s.cep}
+              onChange={(e) => patch({ cep: e.target.checked })}
+            />
+            已加入中欧计划 CEP（DE/PL/CZ，配送费立减 €0.26/件；未加入按 DE 单仓计费）
+          </label>
+        )}
         <p>
-          退货按概率 ×（固定净损失 + 采购价 ×
-          报损率）。旧制附加仅在适用时填写，按库龄超过 30 天估计。
+          {meta.hasPlacement
+            ? "退货按概率 ×（固定净损失 + 采购价 × 报损率）。旧制附加仅在适用时填写，按库龄超过 30 天估计。"
+            : "售价含 VAT，扣税按 售价 × VAT / (100 + VAT)；数字服务费按 (佣金 + FBA) × DSF% 计入平台费；退货按概率 ×（固定净损失 + 采购价 × 报损率）。"}
         </p>
       </Group>
       <Group title="利润率档位" note="点选移除">
@@ -309,14 +352,14 @@ export function Preferences({
       </Group>
       <Group title="费率与数据" note={s.rates ? "用户导入" : "内置表"}>
         <p>
-          日期区间首尾均含。导出 JSON
-          后可编辑再导入。配置含美国站预设和自定义表，不含商品、装箱、手填头程、汇率缓存。导入会替换对应设置。
+          日期区间首尾均含。导出 JSON 后可编辑再导入。配置含{meta.label}
+          预设和自定义表，不含商品、装箱、手填头程、汇率缓存。导入会替换对应设置。
         </p>
         <div className="buttons">
           <button
             onClick={() =>
-              saveFile("US-settings", {
-                market: "US",
+              saveFile(market + "-settings", {
+                market,
                 version: 1,
                 settings: {
                   ...splitSettings(s).common,
@@ -329,7 +372,9 @@ export function Preferences({
             导出配置
           </button>
           {upload(true)}
-          <button onClick={() => saveFile("US-rates", rates)}>导出费率</button>
+          <button onClick={() => saveFile(market + "-rates", rates)}>
+            导出费率
+          </button>
           {upload(false)}
           {s.rates && (
             <button onClick={() => patch({ rates: undefined })}>

@@ -63,12 +63,26 @@ w.fetch = async (url) => ({
   json: async () =>
     url.endsWith("local-rates.json")
       ? { ocean: 20, air: 80 }
-      : {
-          base: "USD",
-          quote: "CNY",
-          rate: 7,
-          date: new Date().toISOString().slice(0, 10),
-        },
+      : url.includes("/EUR/")
+        ? {
+            base: "EUR",
+            quote: "CNY",
+            rate: 7.8,
+            date: new Date().toISOString().slice(0, 10),
+          }
+        : url.includes("/GBP/")
+          ? {
+              base: "GBP",
+              quote: "CNY",
+              rate: 9.2,
+              date: new Date().toISOString().slice(0, 10),
+            }
+          : {
+              base: "USD",
+              quote: "CNY",
+              rate: 7,
+              date: new Date().toISOString().slice(0, 10),
+            },
 });
 const worker = await build({
   entryPoints: ["dist/background.js"],
@@ -103,6 +117,21 @@ await wait(160);
 assert(!host());
 assert.equal(count, 2);
 assert.equal(active["float:4"], undefined);
+const eurFx = await w.chrome.runtime.sendMessage({
+  kind: "fx",
+  force: true,
+  currency: "EUR",
+});
+const gbpFx = await w.chrome.runtime.sendMessage({
+  kind: "fx",
+  force: true,
+  currency: "GBP",
+});
+assert.equal(eurFx.rate, 7.8);
+assert.equal(gbpFx.rate, 9.2);
+assert.equal(saved["fx:EUR"].rate, 7.8);
+assert.equal(saved["fx:GBP"].rate, 9.2);
+assert.equal(saved.fx.rate, 7);
 w.close();
 console.log(
   "Worker OK: active tab gating, toggle, no duplicate, FX and rates messaging, fallback.",

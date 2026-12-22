@@ -31,9 +31,10 @@ export function extract(doc: Document = document, href?: string) {
   const id = (s?: string | null) =>
     s && /^[A-Z0-9]{10}$/i.test(s) ? s.toUpperCase() : "";
   // Hidden ASIN inputs are normal. Check the purchase container instead.
-  const hidden = (node: Element | null) => {
+  const hidden = (node: Element | null, allowExpander = false) => {
     for (let el = node; el; el = el.parentElement) {
       if (el.matches("[hidden],.aok-hidden,.a-hidden")) return true;
+      if (allowExpander && el.matches(".a-expander-content")) continue;
       const css = doc.defaultView?.getComputedStyle(el);
       if (
         css &&
@@ -127,9 +128,39 @@ export function extract(doc: Document = document, href?: string) {
   let price: number | undefined, structured: number | undefined;
   const notes: string[] = [];
   const amount = (s: string) => {
-    if (!/^\$\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)) return;
-    const v = Number(s.replace(/[$,\s]/g, ""));
-    return v > 0 ? v : undefined;
+    const t = s.trim();
+    if (market === "US") {
+      if (!/^\$\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(t)) return;
+      const v = Number(t.replace(/[$,\s]/g, ""));
+      return v > 0 ? v : undefined;
+    }
+    if (market === "UK") {
+      const m =
+        t.match(/^(?:£|GBP)\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)$/) ||
+        t.match(/^((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*(?:£|GBP)$/);
+      if (!m) return;
+      const v = Number(m[1].replace(/,/g, ""));
+      return v > 0 ? v : undefined;
+    }
+    if (market === "DE") {
+      const m =
+        t.match(/^(?:€|EUR)\s*([\d.,]+)$/) ||
+        t.match(/^([\d.,]+)\s*(?:€|EUR)$/);
+      if (!m) return;
+      const num = m[1];
+      let v: number;
+      if (/^(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,2}$/.test(num)) {
+        v = Number(num.replace(/\./g, "").replace(",", "."));
+      } else if (/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(num)) {
+        v = Number(num.replace(/,/g, ""));
+      } else if (/^\d{1,3}(?:\.\d{3})+$/.test(num)) {
+        v = Number(num.replace(/\./g, ""));
+      } else {
+        return;
+      }
+      return v > 0 && Number.isFinite(v) ? v : undefined;
+    }
+    return;
   };
   for (const tag of doc.querySelectorAll(
     'script[type="application/ld+json"]',
@@ -163,10 +194,13 @@ export function extract(doc: Document = document, href?: string) {
           : p.offers;
         if (
           offer?.["@type"] === "Offer" &&
-          offer.priceCurrency === "USD" &&
-          /InStock$/.test(offer.availability)
-        )
-          structured = amount("$" + offer.price);
+          offer.priceCurrency === currency &&
+          /InStock$/.test(offer.availability) &&
+          (market === "US" || market === "DE" || market === "UK")
+        ) {
+          const sym = currency === "USD" ? "$" : currency === "GBP" ? "£" : "€";
+          structured = amount(sym + String(offer.price ?? "").trim());
+        }
         if (typeof p.name === "string") {
           title = p.name;
           source.title = "JSON-LD";
@@ -200,7 +234,8 @@ export function extract(doc: Document = document, href?: string) {
         name +
           " · " +
           (name === "订阅"
-            ? value.match(/\$[0-9,]+(?:\.\d{2})?/)?.[0] || "请核实"
+            ? value.match(/(?:[$€£]\s*[0-9.,]+|[0-9.,]+\s*[€£])/)?.[0] ||
+              "请核实"
             : value.slice(0, 75)),
       );
   }
@@ -209,10 +244,11 @@ export function extract(doc: Document = document, href?: string) {
   );
   const block = txt("#availability");
   // Storefront prices can be displayed in a different currency from the site's.
-  // Keep the visible DE quote separate from the numeric US calculation input.
+  // Keep the visible quote separate so cross-currency storefronts never feed into
+  // numeric calculations for another currency.
   let displayPrice: string | undefined;
   if (
-    market === "DE" &&
+    market !== "US" &&
     !exclusive &&
     !/unavailable|out of stock|nicht verfügbar|nicht auf lager/i.test(block)
   ) {
@@ -220,7 +256,9 @@ export function extract(doc: Document = document, href?: string) {
       "#corePrice_feature_div,#corePriceDisplay_desktop_feature_div",
     );
     if (
-      !/(?:[0-9€$])\s*(?:[-–—]|to|bis)\s*(?:[0-9€$]|USD|EUR)/i.test(priceArea)
+      !/(?:[0-9€£$])\s*(?:[-–—]|to|bis)\s*(?:[0-9€£$]|USD|EUR|GBP)/i.test(
+        priceArea,
+      )
     ) {
       for (const selector of [
         "#price_inside_buybox",
@@ -239,13 +277,13 @@ export function extract(doc: Document = document, href?: string) {
         const prices = visible
           .map((el) => clean(el.textContent))
           .filter((v) =>
-            /^(?:(?:USD|EUR|€|\$)\s*\d[\d.,]*|\d[\d.,]*\s*(?:USD|EUR|€|\$))$/.test(
+            /^(?:(?:USD|EUR|GBP|€|£|\$)\s*\d[\d.,]*|\d[\d.,]*\s*(?:USD|EUR|GBP|€|£|\$))$/.test(
               v,
             ),
           );
         if (!prices.length) continue;
         if (new Set(prices).size === 1) {
-          displayPrice = prices[0].replace(/^(USD|EUR)\s*/, "$1 ");
+          displayPrice = prices[0].replace(/^(USD|EUR|GBP)\s*/, "$1 ");
           source.displayPrice = selector;
           fields.displayPrice = visible.find(
             (el) => clean(el.textContent) === prices[0],
@@ -255,20 +293,29 @@ export function extract(doc: Document = document, href?: string) {
       }
     }
   }
-  const range = /\$[\d,.]+\s*(?:[-–—]|to)\s*\$/.test(
-    txt(
-      "#corePrice_feature_div,#corePriceDisplay_desktop_feature_div,#priceblock_ourprice,#price",
-    ),
+  const priceText = txt(
+    "#corePrice_feature_div,#corePriceDisplay_desktop_feature_div,#priceblock_ourprice,#price",
   );
-  if (range || /currently unavailable|out of stock/i.test(block))
+  const range =
+    /(?:[$€£]|USD|EUR|GBP)\s*[\d,.]+\s*(?:[-–—]|to|bis)\s*(?:[$€£]|USD|EUR|GBP)/.test(
+      priceText,
+    ) ||
+    /\d[\d.,]*\s*[€£]\s*(?:[-–—]|to|bis)\s*\d[\d.,]*\s*[€£]/.test(priceText);
+  if (
+    range ||
+    /currently unavailable|out of stock|derzeit nicht verfügbar|nicht auf lager/i.test(
+      block,
+    )
+  )
     notes.push("区间或无库存，请确认售价");
-  else if (market === "US") {
+  else if (market === "US" || market === "DE" || market === "UK") {
     for (const sel of [
       "#newBuyBoxPrice",
       "#price_inside_buybox",
       "#apex_offerDisplay_desktop .priceToPay .a-offscreen",
       "#corePrice_feature_div .apex-pricetopay-value .a-offscreen",
       "#corePrice_feature_div .priceToPay .a-offscreen",
+      "#corePriceDisplay_desktop_feature_div .priceToPay .a-offscreen",
       "#corePriceDisplay_desktop_feature_div .a-price .a-offscreen",
       "#priceblock_ourprice",
       "#priceblock_dealprice",
@@ -354,19 +401,32 @@ export function extract(doc: Document = document, href?: string) {
     let k = clean(key)
       .replace(/\s*:\s*$/, "")
       .toLowerCase();
-    if (market === "DE") {
-      if (/^(verpackungsabmessungen|verpackungsmaße|paketabmessungen)$/.test(k))
+    if (market === "DE" || market === "UK") {
+      if (
+        /^(verpackungsabmessungen|verpackungsmaße|paketabmessungen|abmessungen des pakets|parcel dimensions|boxed-product dimensions)$/.test(
+          k,
+        )
+      )
         k = "package dimensions";
-      if (/^(verpackungsgewicht|versandgewicht|paketgewicht)$/.test(k))
+      if (
+        /^(verpackungsgewicht|versandgewicht|paketgewicht|boxed-product weight)$/.test(
+          k,
+        )
+      )
         k = "package weight";
-      if (/^(produktabmessungen|artikelabmessungen)$/.test(k))
+      if (
+        /^(produktabmessungen|artikelabmessungen|größe und\/oder gewicht)$/.test(
+          k,
+        )
+      )
         k = "product dimensions";
       if (/^(artikelgewicht|produktgewicht)$/.test(k)) k = "item weight";
+      if (market === "DE") v = v.replace(/(\d),(?=\d)/g, "$1.");
       v = v
-        .replace(/(\d),(?=\d)/g, "$1.")
-        .replace(/\bkilogramm\b/gi, "kg")
-        .replace(/\bgramm\b/gi, "g")
-        .replace(/\b(?:zentimeter|centimetres)\b/gi, "cm");
+        .replace(/\b(?:kilogramm|kilogrammes?)\b/gi, "kg")
+        .replace(/\b(?:gramm|grammes?)\b/gi, "g")
+        .replace(/\b(?:zentimeter|centimetres?)\b/gi, "cm")
+        .replace(/\b(?:millimeter|millimetres?)\b/gi, "mm");
     }
     const pkg =
       /^(?:item )?(?:package|packaging|shipping) (?:dimensions(?: l ?x ?w ?x ?h)?|weight)$/.test(
@@ -402,7 +462,11 @@ export function extract(doc: Document = document, href?: string) {
     "#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_techSpec_section_1 tr,#productDetails_techSpec_section_2 tr,#productDetailsTable tr,#prodDetails tr,#technicalSpecifications_section_1 tr,#productOverview_feature_div tr",
   )) {
     const cells = row.querySelectorAll("th,td");
-    if (cells.length === 2 && !hidden(cells[0]) && !hidden(cells[1]))
+    if (
+      cells.length === 2 &&
+      !hidden(cells[0], true) &&
+      !hidden(cells[1], true)
+    )
       read(
         clean(cells[0].textContent),
         clean(cells[1].textContent),
@@ -427,18 +491,27 @@ export function extract(doc: Document = document, href?: string) {
   // Read only Amazon's own product details. Keep the department and each
   // ranked subcategory separate. "See Top 100" links are not additional ranks.
   const bsr: string[] = [];
-  if (market === "US") {
+  if (market === "US" || market === "DE" || market === "UK") {
     for (const node of doc.querySelectorAll(
       "#SalesRank,#detailBulletsWrapper_feature_div li,#detailBullets_feature_div li,#detail-bullets li,#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_techSpec_section_1 tr,#productDetailsTable tr,#prodDetails tr",
     )) {
       const rank = clean(node.textContent);
-      if (
-        node.id !== "SalesRank" &&
-        !/^Best Sellers? Rank\s*:?\s*#/i.test(rank)
-      )
-        continue;
-      const list = rank.replace(/\(\s*See Top 100 in [^)]*\)/gi, " ");
-      for (const match of list.matchAll(/#[\d,]+\s+in\s+([^#]+)/gi)) {
+      const isRankRow =
+        node.id === "SalesRank" ||
+        (market === "US"
+          ? /^Best Sellers? Rank\s*:?\s*#/i.test(rank)
+          : /^(?:Best Sellers? Rank|Amazon Bestseller-Rang)\s*:?\s*(?:#|Nr\.?\s*)?[\d.,]+/i.test(
+              rank,
+            ));
+      if (!isRankRow) continue;
+      const list = rank
+        .replace(/\(\s*(?:See|Siehe)\s+Top 100 in [^)]*\)/gi, " ")
+        .replace(/^(?:Best Sellers? Rank|Amazon Bestseller-Rang)\s*:?\s*/i, "");
+      const pattern =
+        market === "US"
+          ? /#[\d,]+\s+in\s+([^#]+)/gi
+          : /(?:Nr\.?\s*|#)?[\d.,]+\s+in\s+(.+?)(?=\s+(?:(?:Nr\.?\s*|#)[\d.,]+|[\d.,]+\s+in\s)|$)/gi;
+      for (const match of list.matchAll(pattern)) {
         const name = clean(match[1]);
         if (name && name.length < 160 && !bsr.includes(name)) bsr.push(name);
       }
@@ -480,13 +553,14 @@ export function extract(doc: Document = document, href?: string) {
   }
   const variant = Array.from(variantParts).join(" / ");
   const ships = txt(
-    '#fulfillerInfoFeature_feature_div .offer-display-feature-text-message,#tabular-buybox [tabular-attribute-name="Ships from"] .tabular-buybox-text',
+    '#fulfillerInfoFeature_feature_div .offer-display-feature-text-message,#tabular-buybox [tabular-attribute-name="Ships from"] .tabular-buybox-text,#tabular-buybox [tabular-attribute-name="Versandt von"] .tabular-buybox-text,#tabular-buybox [tabular-attribute-name="Dispatches from"] .tabular-buybox-text',
   );
-  const fulfillment = /^(amazon.com|amazon)$/i.test(ships)
-    ? "Amazon 配送"
-    : ships
-      ? "第三方发货 · " + ships.slice(0, 45)
-      : "";
+  const fulfillment =
+    /^(amazon(?:\.(?:com|de|co\.uk))?|amazon eu s\.a\.r\.l\.?)$/i.test(ships)
+      ? "Amazon 配送"
+      : ships
+        ? "第三方发货 · " + ships.slice(0, 45)
+        : "";
   if (
     !/^https:\/\/(?:m\.media-amazon\.com|images[-\w]*\.ssl-images-amazon\.com)\//.test(
       image,

@@ -1,7 +1,9 @@
+import { isSupportedMarket, type Market } from "../rates";
 import {
   defaults,
   inputSchema,
   parcelSchema,
+  settingsKey,
   settingsSchema,
   splitSettings,
   type Input,
@@ -11,10 +13,16 @@ import {
 import { applyRates, type LocalRates } from "./personal";
 
 type Change =
-  | { type: "repairParcels"; sku: string }
-  | { type: "init"; rates: LocalRates }
-  | { type: "import"; common: Settings }
-  | { type: "settings"; before: Settings; after: Settings; sku: string }
+  | { type: "repairParcels"; sku: string; market?: Market }
+  | { type: "init"; rates: LocalRates; market?: Market }
+  | { type: "import"; common: Settings; market?: Market }
+  | {
+      type: "settings";
+      before: Settings;
+      after: Settings;
+      sku: string;
+      market?: Market;
+    }
   | {
       type: "item";
       key: string;
@@ -61,9 +69,11 @@ function mergeRows<T extends { id: string }>(
 }
 export async function writeChange(c: Change) {
   const local = chrome.storage.local;
+  const market: Market =
+    "market" in c && isSupportedMarket(c.market) ? c.market : "US";
   if (c.type === "repairParcels") {
     if (!/^[A-Z0-9]{10}$/.test(c.sku)) throw Error("商品标识无效");
-    const key = "parcels:US:" + c.sku;
+    const key = "parcels:" + market + ":" + c.sku;
     const raw = (await local.get(key))[key];
     if (raw === undefined || parcelSchema.array().safeParse(raw).success)
       return;
@@ -73,7 +83,8 @@ export async function writeChange(c: Change) {
     return local.set({ [key]: rows });
   }
   if (c.type === "item") {
-    if (!/^item:US:[A-Z0-9]{10}$/.test(c.key)) throw Error("商品标识无效");
+    if (!/^item:(?:US|DE|UK):[A-Z0-9]{10}$/.test(c.key))
+      throw Error("商品标识无效");
     if (c.reset) return local.remove(c.key);
     const schema = inputSchema.partial();
     const current = schema.parse((await local.get(c.key))[c.key] ?? {});
@@ -86,19 +97,19 @@ export async function writeChange(c: Change) {
       );
     return local.set({ [c.key]: schema.parse(next) });
   }
-  const key = "config:US";
+  const key = settingsKey(market);
   if (c.type === "import")
     return local.set({
       [key]: splitSettings(settingsSchema.parse(c.common)).common,
     });
   const pk =
     c.type === "settings" && /^[A-Z0-9]{10}$/.test(c.sku)
-      ? "parcels:US:" + c.sku
+      ? "parcels:" + market + ":" + c.sku
       : "";
   const data = await local.get(pk ? [key, pk] : [key]);
-  const current = settingsSchema.parse(data[key] ?? defaults());
+  const current = settingsSchema.parse(data[key] ?? defaults(market));
   if (c.type === "init") {
-    const next = applyRates(current, c.rates);
+    const next = applyRates(current, c.rates, market);
     if (next !== current) await local.set({ [key]: next });
     return next;
   }

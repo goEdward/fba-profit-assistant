@@ -1,4 +1,4 @@
-import { at, type Rates } from "../rates";
+import { at, MARKETS, ratesMarket, type Rates } from "../rates";
 import {
   inputSchema,
   type Input,
@@ -63,7 +63,10 @@ export function platform(p: Input, s: Settings, r: Rates) {
     p.storage === undefined
       ? storage(p, r, s.days, s.util)
       : { cost: p.storage, versions: ["手填总额"] };
-  const placement = p.placement ?? s.placement ?? placementEstimate(p, r);
+  const market = ratesMarket(r);
+  const placement = MARKETS[market].hasPlacement
+    ? (p.placement ?? s.placement ?? placementEstimate(p, r))
+    : (p.placement ?? s.placement ?? 0);
   if (placement === undefined) throw Error("缺单件入库配置费，无费用请填 0");
   return { stock, placement };
 }
@@ -93,18 +96,35 @@ export function quote(
     ship.cost +
     (s.returns / 100) * s.loss;
   const us = stock.cost + placement + p.platform + p.coupon + p.marketing;
+  const vatRate = p.vat ?? s.vat ?? 0;
+  const dsfRate = s.dsf ?? 0;
+  const deliveryOpts = s.cep ? { cep: true } : undefined;
   const priceSensitive = (price: number) => {
     const net = cents(price - p.discount + p.shipping);
+    const vatCost = vatRate > 0 ? (net * vatRate) / (100 + vatRate) : 0;
     const referral = p.commission ?? commission(net, p.cat, r, p.date);
     const dispatch =
       p.fba === undefined
-        ? delivery(p, r, cents(price - p.discount))
+        ? delivery(p, r, cents(price - p.discount), deliveryOpts)
         : undefined;
     const fba = p.fba ?? dispatch!.total;
+    const dsfCost = dsfRate > 0 ? ((referral + fba) * dsfRate) / 100 : 0;
     const ads = p.adUnit ?? (net * s.ad) / 100;
     const revenue = exchange(net, fx),
-      fixed = cn + (us + referral + fba + ads) * fx;
-    return { net, referral, dispatch, fba, ads, revenue, fixed };
+      fixed = cn + (us + referral + fba + dsfCost + vatCost + ads) * fx;
+    return {
+      net,
+      referral,
+      dispatch,
+      fba,
+      dsfCost,
+      vatCost,
+      vatRate,
+      dsfRate,
+      ads,
+      revenue,
+      fixed,
+    };
   };
   const a = priceSensitive(p.price);
   const cap = (goal: number) => reverse(a.revenue, a.fixed, goal, factor);
@@ -136,16 +156,30 @@ export function quote(
     const cat = at(r.referral, p.date)?.cats[p.cat];
     const minimum = Math.round(p.discount * 100) + 1;
     const points = [minimum, 100000001];
-    if (p.commission === undefined && cat)
+    if (p.commission === undefined && cat) {
       for (const [v] of cat.bands)
         points.push(Math.round((v + p.discount - p.shipping) * 100) + 1);
+      if (cat.tail)
+        points.push(
+          Math.round((cat.tail[0] + p.discount - p.shipping) * 100) + 1,
+        );
+    }
     if (p.fba === undefined) {
       const d = at(r.delivery, p.date);
-      if (!d || (!p.cat && d.lowExcluded.length)) return;
-      points.push(
-        Math.round((d.prices[0] + p.discount) * 100),
-        Math.round((d.prices[1] + p.discount) * 100) + 1,
-      );
+      if (!d) return;
+      if (d.scheme === "eu") {
+        if (!p.cat && d.lowRestrictedCats.length) return;
+        const lim = d.lowRestrictedCats.includes(p.cat)
+          ? d.lowRestrictedMax
+          : d.lowMax;
+        points.push(Math.round((lim + p.discount) * 100) + 1);
+      } else {
+        if (!p.cat && d.lowExcluded.length) return;
+        points.push(
+          Math.round((d.prices[0] + p.discount) * 100),
+          Math.round((d.prices[1] + p.discount) * 100) + 1,
+        );
+      }
     }
     const test = (n: number) => {
       const b = priceSensitive(n / 100);
@@ -198,7 +232,9 @@ export function quote(
     placement,
     dutyCost,
     returns,
-    platform: (a.fba + a.referral + placement + p.platform) * fx,
+    platform:
+      (a.fba + a.referral + a.dsfCost + placement + p.platform) * fx,
+    tax: a.vatCost * fx,
     marketing: (p.coupon + p.marketing + a.ads) * fx,
     other: p.pack + p.prep + (route.clearIncluded ? 0 : p.clear) + p.other,
     breakEven: breakEven(),

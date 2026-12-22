@@ -378,8 +378,44 @@ console.log(
   "Production floating bundle OK: auto category, freight, placement, live edits, reset, minimize and close.",
 );
 
-// Amazon.de in an English storefront displaying USD, not the site's usual EUR.
-const { window: de } = new JSDOM(
+// Unsupported EU site (Amazon.fr) stays preview-only.
+const { window: fr } = new JSDOM(
+  `<input id=ASIN value="B008YETL18"><h1 id=productTitle>EcoDecalk FR</h1>
+<div id=corePrice_feature_div><span class="a-price apex-pricetopay-value"><span class=a-offscreen>12,99 €</span></span></div>
+<table id=prodDetails><tr><th>Item Weight</th><td>500 g</td></tr></table>`,
+  {
+    url: "https://www.amazon.fr/dp/B008YETL18",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  },
+);
+const frAttach = fr.Element.prototype.attachShadow;
+fr.Element.prototype.attachShadow = function (...args) {
+  return (root = frAttach.apply(this, args));
+};
+const frMessages = [];
+fr.chrome = {
+  runtime: {
+    id: "test",
+    sendMessage: async (m) => {
+      frMessages.push(m.kind);
+      return {};
+    },
+  },
+  storage: { local: { get: async () => ({}), set: async () => {} } },
+};
+connect(fr);
+fr.eval(readFileSync("dist/floating.js", "utf8"));
+await wait(250);
+assert.match(find(".overseas").textContent, /站点币种 EUR.*12,99 €.*仅预览/s);
+assert(!find(".cards,.fx,.dispatchToggle,.trio"));
+assert(!frMessages.includes("fx"));
+find("[title=关闭浮窗]").click();
+await wait(30);
+fr.close();
+
+// Amazon.de in an English storefront displaying USD must NOT parse USD as EUR.
+const { window: deUsd } = new JSDOM(
   `<input id=ASIN value="B008YETL18"><h1 id=productTitle>EcoDecalk</h1>
 <div id=corePrice_feature_div>
 <span class="a-price apex-pricetopay-value"><span class=a-offscreen>USD8.59</span></span>
@@ -391,33 +427,166 @@ const { window: de } = new JSDOM(
     pretendToBeVisual: true,
   },
 );
-const deAttach = de.Element.prototype.attachShadow;
-de.Element.prototype.attachShadow = function (...args) {
-  return (root = deAttach.apply(this, args));
+const deUsdAttach = deUsd.Element.prototype.attachShadow;
+deUsd.Element.prototype.attachShadow = function (...args) {
+  return (root = deUsdAttach.apply(this, args));
 };
-const messages = [];
-de.chrome = {
+const deUsdFxReq = [];
+deUsd.chrome = {
   runtime: {
     id: "test",
     sendMessage: async (m) => {
-      messages.push(m.kind);
-      return {};
+      if (m.kind === "fx") {
+        deUsdFxReq.push(m.currency);
+        return {
+          base: "EUR",
+          quote: "CNY",
+          date: "2026-11-10",
+          rate: 7.8,
+          updated: Date.now(),
+        };
+      }
+      return null;
     },
   },
   storage: { local: { get: async () => ({}), set: async () => {} } },
 };
+connect(deUsd);
+deUsd.eval(readFileSync("dist/floating.js", "utf8"));
+await wait(250);
+assert.equal(find(".quickrow input").value, "");
+assert.match(find("main").textContent, /USD 8\.59.*币种（EUR）不一致/s);
+assert(!find('[aria-label*="入库配置"]'));
+assert.deepEqual(deUsdFxReq, ["EUR"]);
+find("[title=关闭浮窗]").click();
+await wait(30);
+deUsd.close();
+
+// Amazon.de full calculation: EUR price, German dims/weight, 19% VAT, zero placement.
+const { window: de } = new JSDOM(
+  `<input id=ASIN value="B0DE123456"><h1 id=productTitle>Aufbewahrungsbox Set</h1>
+<div id=wayfinding-breadcrumbs_feature_div><a>Küche, Haushalt &amp; Wohnen</a><a>Aufbewahren &amp; Ordnen</a></div>
+<div id=corePrice_feature_div><span class="a-price apex-pricetopay-value"><span class=a-offscreen>19,99 €</span></span></div>
+<div id=detailBullets_feature_div><li>Verpackungsabmessungen : 25,0 x 18,0 x 5,0 cm; 350 Gramm</li></div>`,
+  {
+    url: "https://www.amazon.de/dp/B0DE123456",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  },
+);
+const deAttach = de.Element.prototype.attachShadow;
+de.Element.prototype.attachShadow = function (...args) {
+  return (root = deAttach.apply(this, args));
+};
+const deStore = {};
+de.chrome = {
+  runtime: {
+    id: "test",
+    sendMessage: async (m) => {
+      if (m.kind === "fx")
+        return {
+          base: "EUR",
+          quote: "CNY",
+          date: "2026-11-10",
+          rate: 7.8,
+          updated: Date.now(),
+        };
+      if (m.kind === "rates")
+        return { DE: { ocean: 15, air: 55 } };
+      if (m.kind === "change") return { ok: true };
+      return null;
+    },
+  },
+  storage: {
+    local: {
+      get: async (k) => {
+        if (typeof k === "string") return { [k]: deStore[k] };
+        const out = {};
+        for (const key of k) if (key in deStore) out[key] = deStore[key];
+        return out;
+      },
+      set: async (v) => Object.assign(deStore, v),
+    },
+  },
+};
 connect(de);
 de.eval(readFileSync("dist/floating.js", "utf8"));
-await wait(250);
-assert.match(
-  find(".overseas").textContent,
-  /站点币种 EUR.*USD 8.59.*毛重未知.*自身重量 500 g/s,
-);
-assert(!find(".cards,.fx,.dispatchToggle,.trio"));
-assert(!messages.includes("fx"));
+await wait(300);
+assert.equal(find(".brand small").textContent, "DE");
+assert.match(find(".fx").textContent, /^€1 ≈ ¥7\.8000/);
+assert.equal(find(".quickrow input").value, "19.99");
+assert.equal(find(".quickrow select").value, "家居用品");
+assert.match(find(".dispatchToggle").textContent, /FBA €\d+\.\d{2}/);
+assert.match(find(".fees").textContent, /VAT €3\.19/);
+assert(!find('[aria-label*="入库配置"]'));
+assert(find('[aria-label="VAT 税率 百分比"]'));
+assert.match(find(".cards").textContent, /卡航 30%¥\d+\.\d{2}/);
 find("[title=关闭浮窗]").click();
 await wait(30);
 de.close();
+
+// Amazon.co.uk full calculation: GBP price, UK Parcel Dimensions, 20% VAT + 2% DSF, zero placement.
+const { window: uk } = new JSDOM(
+  `<input id=ASIN value="B0UK123456"><h1 id=productTitle>Heavy Duty Wrench</h1>
+<div id=wayfinding-breadcrumbs_feature_div><a>DIY &amp; Tools</a><a>Hand Tools</a></div>
+<div id=corePrice_feature_div><span class="a-price apex-pricetopay-value"><span class=a-offscreen>£24.99</span></span></div>
+<table id=prodDetails><tr><th>Parcel Dimensions</th><td>28 x 20 x 8 cm; 450 g</td></tr></table>`,
+  {
+    url: "https://www.amazon.co.uk/dp/B0UK123456",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  },
+);
+const ukAttach = uk.Element.prototype.attachShadow;
+uk.Element.prototype.attachShadow = function (...args) {
+  return (root = ukAttach.apply(this, args));
+};
+const ukStore = {};
+uk.chrome = {
+  runtime: {
+    id: "test",
+    sendMessage: async (m) => {
+      if (m.kind === "fx")
+        return {
+          base: "GBP",
+          quote: "CNY",
+          date: "2026-11-10",
+          rate: 9.2,
+          updated: Date.now(),
+        };
+      if (m.kind === "rates")
+        return { UK: { ocean: 16, air: 58 } };
+      if (m.kind === "change") return { ok: true };
+      return null;
+    },
+  },
+  storage: {
+    local: {
+      get: async (k) => {
+        if (typeof k === "string") return { [k]: ukStore[k] };
+        const out = {};
+        for (const key of k) if (key in ukStore) out[key] = ukStore[key];
+        return out;
+      },
+      set: async (v) => Object.assign(ukStore, v),
+    },
+  },
+};
+connect(uk);
+uk.eval(readFileSync("dist/floating.js", "utf8"));
+await wait(300);
+assert.equal(find(".brand small").textContent, "UK");
+assert.match(find(".fx").textContent, /^£1 ≈ ¥9\.2000/);
+assert.equal(find(".quickrow input").value, "24.99");
+assert.equal(find(".quickrow select").value, "工具家装");
+assert.match(find(".dispatchToggle").textContent, /FBA £\d+\.\d{2}/);
+assert.match(find(".fees").textContent, /VAT £4\.17.*DSF £0\.1[0-9]/);
+assert(!find('[aria-label*="入库配置"]'));
+assert.match(find(".cards").textContent, /卡航 30%¥\d+\.\d{2}/);
+find("[title=关闭浮窗]").click();
+await wait(30);
+uk.close();
+
 console.log(
-  "DE preview OK: storefront currency, per-unit price exclusion, no US fee, margin or FX.",
+  "FR preview + DE/UK floating bundle OK: currency mismatch guard, EUR/GBP fees, VAT, UK DSF, zero placement.",
 );

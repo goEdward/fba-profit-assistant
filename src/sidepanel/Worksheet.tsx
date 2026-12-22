@@ -19,17 +19,19 @@ import {
   type Settings,
   settingsSchema,
 } from "../storage/model";
-import { at, builtin } from "../rates";
+import {
+  at,
+  builtinFor,
+  isSupportedMarket,
+  MARKETS,
+  type Market,
+} from "../rates";
 import { quote, type Quote } from "../calculations/profit";
 import { commission, delivery, storage, cents } from "../calculations/fees";
 import { freight } from "../calculations/freight";
 import { Num, Group, Copy } from "./controls";
 const money = (n?: number) =>
   n === undefined ? "—" : (n < 0 ? "−" : "") + "¥" + Math.abs(n).toFixed(2);
-const usd = (n?: number) =>
-  n === undefined ? "—" : (n < 0 ? "−" : "") + "$" + Math.abs(n).toFixed(2);
-const lossText = (q: Quote) =>
-  q.losses.map(([a, b]) => usd(a) + "–" + usd(b)).join("、");
 const percent = (n?: number) => (n === undefined ? "—" : n.toFixed(2) + "%");
 function attempt<T>(fn: () => T): { v?: T; error?: string } {
   try {
@@ -38,31 +40,33 @@ function attempt<T>(fn: () => T): { v?: T; error?: string } {
     return { error: (e as Error).message };
   }
 }
-const labels = {
+const makeLabels = (sym: string) => ({
   l: "长 cm",
   w: "宽 cm",
   h: "高 cm",
   kg: "毛重 kg",
-  price: "售价 $",
+  price: "售价 " + sym,
   buy: "实际采购 ¥",
-  shipping: "买家运费收入 $",
-  discount: "促销减价 $",
+  shipping: "买家运费收入 " + sym,
+  discount: "促销减价 " + sym,
   pack: "包装 ¥",
   prep: "备货贴标 ¥",
   clear: "清关尾程 ¥",
   duty: "关税 / 采购 %",
   other: "其他成本 ¥",
-  platform: "特殊处理等 $",
-  adUnit: "单件广告 $",
-  coupon: "券服务费 $",
-  marketing: "站外营销 $",
-  commission: "覆盖佣金 $",
-  fba: "配送含燃油 $",
-  storage: "全期仓储 $",
-  placement: "入库配置 $",
-};
-type K = keyof typeof labels;
+  platform: "特殊处理等 " + sym,
+  adUnit: "单件广告 " + sym,
+  coupon: "券服务费 " + sym,
+  marketing: "站外营销 " + sym,
+  commission: "覆盖佣金 " + sym,
+  fba: "配送含燃油 " + sym,
+  storage: "全期仓储 " + sym,
+  placement: "入库配置 " + sym,
+  vat: "VAT 税率 %",
+});
+type K = keyof ReturnType<typeof makeLabels>;
 export function Worksheet({
+  market = "US",
   product: x,
   floating = false,
   paused = false,
@@ -70,6 +74,7 @@ export function Worksheet({
   fx,
   settings,
 }: {
+  market?: Market;
   product: Listing | null;
   floating?: boolean;
   paused?: boolean;
@@ -77,16 +82,24 @@ export function Worksheet({
   fx?: number;
   settings: () => void;
 }) {
-  const [day, setDay] = useState(today);
+  const meta = MARKETS[market];
+  const sym = meta.symbol;
+  const labels = makeLabels(sym);
+  const usd = (n?: number) =>
+    n === undefined ? "—" : (n < 0 ? "−" : "") + sym + Math.abs(n).toFixed(2);
+  const lossText = (q: Quote) =>
+    q.losses.map(([a, b]) => usd(a) + "–" + usd(b)).join("、");
+  const [day, setDay] = useState(() => today(market));
   useEffect(() => {
-    const sync = () => setDay(today());
+    const sync = () => setDay(today(market));
+    sync();
     const timer = window.setInterval(sync, 30000);
     document.addEventListener("visibilitychange", sync);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", sync);
     };
-  }, []);
+  }, [market]);
   const [help, explain] = useState(false);
   const [editingPack, setEditingPack] = useState(false);
   const [more, expand] = useState(false);
@@ -186,7 +199,7 @@ export function Worksheet({
   );
   if (paused) return null;
   if (!ready) return <p>读取本地修正…</p>;
-  if (x && x.market !== "US") {
+  if (x && !isSupportedMarket(x.market)) {
     const spec = x.specs;
     const dims =
       spec.l && spec.w && spec.h
@@ -199,32 +212,30 @@ export function Worksheet({
           <small>站点币种 {x.currency}</small>
         </div>
         <p>{x.title || "未读到商品标题，请确认详情页已加载"}</p>
-        {x.market === "DE" && (
-          <>
-            <div className="line">
-              <span>页面显示价</span>
-              <b>{x.displayPrice ?? "待核实"}</b>
-            </div>
-            {x.category && <p>{x.category.split("›").slice(-2).join(" / ")}</p>}
-            <p>
-              销售包装 · {dims} ·{" "}
-              {spec.kg ? +(spec.kg * 1000).toFixed(1) + " g" : "毛重未知"}
-            </p>
-            {!spec.kg && !!spec.itemKg && (
-              <small>
-                商品自身重量 {+(spec.itemKg * 1000).toFixed(1)} g，未用作毛重
-              </small>
-            )}
-          </>
+        {x.displayPrice && (
+          <div className="line">
+            <span>页面显示价</span>
+            <b>{x.displayPrice}</b>
+          </div>
+        )}
+        {x.category && <p>{x.category.split("›").slice(-2).join(" / ")}</p>}
+        <p>
+          销售包装 · {dims} ·{" "}
+          {spec.kg ? +(spec.kg * 1000).toFixed(1) + " g" : "毛重未知"}
+        </p>
+        {!spec.kg && !!spec.itemKg && (
+          <small>
+            商品自身重量 {+(spec.itemKg * 1000).toFixed(1)} g，未用作毛重
+          </small>
         )}
         <p className="alert">
-          仅预览商品。欧洲站 VAT、配送及仓储规则尚未接入，不计算采购上限。
+          仅预览商品。当前仅支持美国（US）、德国（DE）和英国（UK）站测算，该站点暂不计算采购上限。
         </p>
       </section>
     );
   }
   const sp = x?.specs ?? {};
-  const match = resolveCategory(x?.category ?? "", x?.bsr);
+  const match = resolveCategory(x?.category ?? "", x?.bsr, market);
   const catAuto = match.automatic;
   const basis = match.conflict
     ? "类目冲突"
@@ -243,7 +254,7 @@ export function Worksheet({
     available,
   } = resolvePack(sp, patch, autoEstimateEnabled(s));
   const values = {
-    ...base(),
+    ...base(market),
     date: day,
     price: x?.price,
     cat: catAuto,
@@ -259,11 +270,16 @@ export function Worksheet({
   const parsed = inputSchema.safeParse(values);
   const p = parsed.data;
   const validSettings = settingsSchema.safeParse(s);
-  const r = s.rates ?? builtin;
+  const r = s.rates ?? builtinFor(market);
+  const deliveryOpts = s.cep ? { cep: true } : undefined;
   const rule = at(r.delivery, values.date),
     ref = at(r.referral, values.date);
-  const autoPlacement = placementEstimate(values, r);
-  const placement = values.placement ?? s.placement ?? autoPlacement;
+  const autoPlacement = meta.hasPlacement
+    ? placementEstimate(values, r)
+    : undefined;
+  const placement = meta.hasPlacement
+    ? (values.placement ?? s.placement ?? autoPlacement)
+    : 0;
   const placementSource =
     values.placement !== undefined
       ? "手填"
@@ -272,6 +288,12 @@ export function Worksheet({
         : autoPlacement !== undefined
           ? "单仓上限"
           : "待填";
+  const currencyMismatch = !!(
+    x &&
+    x.price === undefined &&
+    x.displayPrice &&
+    patch.price === undefined
+  );
   const issues: string[] = [];
   if (!validSettings.success)
     issues.push("设置无效 · " + validSettings.error.issues[0].path.join(" / "));
@@ -291,7 +313,8 @@ export function Worksheet({
     (!values.kg || !values.l || !values.w || !values.h)
   )
     issues.push("补包装规格或手填配送、仓储");
-  if (placement === undefined) issues.push("填入库配置费（无则填 0）");
+  if (meta.hasPlacement && placement === undefined)
+    issues.push("填入库配置费（无则填 0）");
   if (!s.routes.length) issues.push("请添加物流渠道");
   const errors = new Set(issues);
   const calc = (fn: () => number) => {
@@ -315,7 +338,12 @@ export function Worksheet({
   const ship =
     active && active.fba === undefined
       ? attempt(() =>
-          delivery(active, r, cents(active.price - active.discount)),
+          delivery(
+            active,
+            r,
+            cents(active.price - active.discount),
+            deliveryOpts,
+          ),
         )
       : undefined;
   if (ship?.error && !ship.error.startsWith("缺包装")) errors.add(ship.error);
@@ -332,6 +360,18 @@ export function Worksheet({
   )
     errors.add(storageResult.error);
   const stock = values.storage ?? storageResult?.v?.cost;
+  const vatRate = values.vat ?? s.vat ?? 0;
+  const vatCost =
+    active && vatRate > 0
+      ? (cents(active.price - active.discount + active.shipping) * vatRate) /
+        (100 + vatRate)
+      : 0;
+  const dsfRate = s.dsf ?? 0;
+  const fbaAmount = values.fba ?? ship?.v?.total;
+  const dsfCost =
+    dsfRate > 0 && referral !== undefined && fbaAmount !== undefined
+      ? ((referral + fbaAmount) * dsfRate) / 100
+      : 0;
   const ad =
     values.adUnit ??
     (active &&
@@ -378,13 +418,16 @@ export function Worksheet({
   const capText =
     deliveryLabel(values, rule) +
     " · FBA " +
-    usd(values.fba ?? ship?.v?.total) +
+    usd(fbaAmount) +
     "\n" +
     (estimatedFields ? estimatedFields + "按商品自身规格估算 · " : "") +
-    "入库" +
-    placementSource +
-    " " +
-    usd(placement) +
+    (meta.hasPlacement
+      ? "入库" + placementSource + " " + usd(placement)
+      : "VAT " +
+        vatRate +
+        "% " +
+        usd(vatCost) +
+        (dsfRate > 0 ? " · DSF " + usd(dsfCost) : "")) +
     "\n" +
     cards
       .map(([name, t, v]) => name + " " + (t ?? "—") + "% " + money(v))
@@ -435,8 +478,25 @@ export function Worksheet({
       ],
       ["头程", (a) => dual(a.f?.cost)],
       ["佣金", () => dollar(referral)],
-      ["FBA 含燃油", () => dollar(values.fba ?? ship?.v?.total)],
-      ["入库配置", () => dollar(placement)],
+      ["FBA 含燃油", () => dollar(fbaAmount)],
+      ...(dsfRate > 0
+        ? ([["数字服务费", () => dollar(dsfCost)]] as [
+            string,
+            (row: (typeof rows)[number]) => React.ReactNode,
+          ][])
+        : []),
+      ...(!meta.hasPlacement || vatRate > 0
+        ? ([["VAT 税额", () => dollar(vatCost)]] as [
+            string,
+            (row: (typeof rows)[number]) => React.ReactNode,
+          ][])
+        : []),
+      ...(meta.hasPlacement
+        ? ([["入库配置", () => dollar(placement)]] as [
+            string,
+            (row: (typeof rows)[number]) => React.ReactNode,
+          ][])
+        : []),
       ["仓储", () => dollar(stock)],
       ["广告", () => dollar(ad)],
       ["券及站外", () => dollar(values.coupon + values.marketing)],
@@ -465,6 +525,12 @@ export function Worksheet({
     ["采购", () => dual(values.buy)],
     ["头程", (q) => dual(q.ship.cost)],
     ["平台", (q) => dual(q.platform)],
+    ...(vatRate > 0
+      ? ([["VAT 税额", (q: Quote) => dual(q.tax)]] as [
+          string,
+          (q: Quote) => React.ReactNode,
+        ][])
+      : []),
     ["营销", (q) => dual(q.marketing)],
     ["仓储", (q) => dollar(q.stock.cost)],
     ["其他含关税退货", (q) => dual(q.other + q.returns! + q.dutyCost!)],
@@ -517,9 +583,10 @@ export function Worksheet({
         " 配送（" +
         deliveryLabel(values, rule) +
         "） " +
-        usd(values.fba ?? ship?.v?.total) +
-        " 入库 " +
-        usd(placement) +
+        usd(fbaAmount) +
+        (meta.hasPlacement ? " 入库 " + usd(placement) : "") +
+        (dsfRate > 0 ? " DSF " + usd(dsfCost) : "") +
+        (vatRate > 0 ? " VAT(" + vatRate + "%) " + usd(vatCost) : "") +
         " 仓储 " +
         usd(stock) +
         " 广告 " +
@@ -630,6 +697,12 @@ export function Worksheet({
       />
     );
   }
+  const seaLabel =
+    market === "US"
+      ? "海运"
+      : sea?.c.name.includes("卡航") || !sea
+        ? "卡航"
+        : "海运";
   const quickInputs = (
     <div className="grid trio">
       {field(
@@ -640,7 +713,7 @@ export function Worksheet({
             ? "目标不可达"
             : "≤ " + money(conservative),
       )}
-      {unitInput(sea, "海运 ¥/件")}
+      {unitInput(sea, seaLabel + " ¥/件")}
       {unitInput(air, "空运 ¥/件")}
     </div>
   );
@@ -755,16 +828,19 @@ export function Worksheet({
       取消估算
     </button>
   );
-  const seasons = seasonalFees(active, r, values.date);
+  const seasons = seasonalFees(active, r, values.date, deliveryOpts);
   const deliveryInfo = (
     <DeliveryInfo
+      market={market}
       p={values}
       seasons={seasons}
       resetDate={patch.date ? () => edit({ date: undefined }) : undefined}
       rule={rule}
       dispatch={ship?.v}
       previewFee={(price) =>
-        active ? attempt(() => delivery(active, r, price).total).v : undefined
+        active
+          ? attempt(() => delivery(active, r, price, deliveryOpts).total).v
+          : undefined
       }
       sea={sea}
       air={air}
@@ -774,7 +850,7 @@ export function Worksheet({
   const needsPack =
     (!values.kg || !values.l || !values.w || !values.h) &&
     (values.fba === undefined ||
-      placement === undefined ||
+      (meta.hasPlacement && placement === undefined) ||
       (!values.storage && values.storage !== 0 && s.days > 0) ||
       !sea?.f ||
       !air?.f);
@@ -821,6 +897,12 @@ export function Worksheet({
             </div>
           </div>
         </div>
+        {currencyMismatch && (
+          <p className="alert">
+            页面显示价为 {x!.displayPrice}，与{meta.label}币种（{meta.currency}
+            ）不一致，已留空售价。请手填 {meta.currency} 售价或切换页面币种。
+          </p>
+        )}
         {x?.notes
           .filter((note) => /变体切换|重量单位/.test(note))
           .map((note) => (
@@ -877,7 +959,7 @@ export function Worksheet({
           {cards.map(([name, t, v], i) => (
             <div key={i} className={i === 0 ? "sea" : i === 1 ? "air" : ""}>
               <span>
-                {i === 0 ? "海运" : i === 1 ? "空运" : "空运参考"} {t ?? "—"}%
+                {i === 0 ? seaLabel : i === 1 ? "空运" : "空运参考"} {t ?? "—"}%
               </span>
               <b className={v !== undefined && v < 0 ? "neg" : ""}>
                 {money(v)}
@@ -896,7 +978,7 @@ export function Worksheet({
                 key={i}
                 className={a?.q?.actual && a.q.actual.profit < 0 ? "neg" : ""}
               >
-                <span>{i ? "空运" : "海运"}利润</span>
+                <span>{i ? "空运" : seaLabel}利润</span>
                 <b>{money(a?.q?.actual?.profit)}</b>
                 <span>
                   {a?.q?.actual && fx ? usd(a.q.actual.profit / fx) : "—"}
@@ -909,43 +991,82 @@ export function Worksheet({
         <p className="fees">
           佣金 {usd(referral)} · 仓储 {usd(stock)}（
           {values.storage === undefined ? s.days + " 天" : "手填"}）
+          {!meta.hasPlacement && vatRate > 0 ? " · VAT " + usd(vatCost) : ""}
+          {dsfRate > 0 ? " · DSF " + usd(dsfCost) : ""}
         </p>
-        <div className="line flags">
-          <label>
-            入库{placementSource === "单仓上限" ? "预估" : placementSource}{" "}
-            <button
-              type="button"
-              className="help"
-              aria-label="什么是入库配置费"
-              onClick={() => explain(!help)}
-            >
-              ?
-            </button>{" "}
-            <input
-              aria-label="入库配置费 美元每件"
-              type="number"
-              step="any"
-              min="0"
-              value={patch.placement ?? ""}
-              placeholder={usd(placement)}
-              onChange={(e) =>
-                edit({
-                  placement:
-                    e.target.value === "" ? undefined : e.target.valueAsNumber,
-                })
-              }
-            />
-          </label>
-          <small>
-            广告 {values.adUnit === undefined ? s.ad + "%" : usd(values.adUnit)}{" "}
-            · 退货 {s.returns}%
-          </small>
-        </div>
-        {help && (
-          <p className="alert">
-            亚马逊把货调拨到不同仓库时可能收取的费用，与头程、配送费分开。标准尺寸按单仓区间上限预估。按发货计划填美元/件，免收填
-            0，清空恢复预估或预设。
-          </p>
+        {meta.hasPlacement ? (
+          <>
+            <div className="line flags">
+              <label>
+                入库{placementSource === "单仓上限" ? "预估" : placementSource}{" "}
+                <button
+                  type="button"
+                  className="help"
+                  aria-label="什么是入库配置费"
+                  onClick={() => explain(!help)}
+                >
+                  ?
+                </button>{" "}
+                <input
+                  aria-label="入库配置费 美元每件"
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={patch.placement ?? ""}
+                  placeholder={usd(placement)}
+                  onChange={(e) =>
+                    edit({
+                      placement:
+                        e.target.value === ""
+                          ? undefined
+                          : e.target.valueAsNumber,
+                    })
+                  }
+                />
+              </label>
+              <small>
+                广告{" "}
+                {values.adUnit === undefined ? s.ad + "%" : usd(values.adUnit)}{" "}
+                · 退货 {s.returns}%
+              </small>
+            </div>
+            {help && (
+              <p className="alert">
+                亚马逊把货调拨到不同仓库时可能收取的费用，与头程、配送费分开。标准尺寸按单仓区间上限预估。按发货计划填美元/件，免收填
+                0，清空恢复预估或预设。
+              </p>
+            )}
+          </>
+        ) : (
+          <div className="line flags">
+            <label>
+              VAT %{" "}
+              <input
+                aria-label="VAT 税率 百分比"
+                type="number"
+                step="any"
+                min="0"
+                max="50"
+                value={patch.vat ?? ""}
+                placeholder={String(s.vat ?? meta.defaultVat)}
+                onChange={(e) =>
+                  edit({
+                    vat:
+                      e.target.value === ""
+                        ? undefined
+                        : e.target.valueAsNumber,
+                  })
+                }
+              />
+            </label>
+            <small>
+              {dsfRate > 0 ? "DSF " + dsfRate + "% · " : ""}
+              {market === "DE" ? (s.cep ? "CEP · " : "DE单仓 · ") : ""}
+              广告{" "}
+              {values.adUnit === undefined ? s.ad + "%" : usd(values.adUnit)} ·
+              退货 {s.returns}%
+            </small>
+          </div>
         )}
 
         {retry}
@@ -979,18 +1100,28 @@ export function Worksheet({
           )}
           <div>
             <strong>
-              {x ? x.title || "当前变体 · 标题待确认" : "手动测算 · 美国站"}
+              {x
+                ? x.title || "当前变体 · 标题待确认"
+                : "手动测算 · " + meta.label}
             </strong>
             {x ? (
               <div className="line">
                 <Copy text={x.asin}>{x.asin} ⧉</Copy>
-                <small>{x.variant || x.fulfillment || "US · USD"}</small>
+                <small>
+                  {x.variant || x.fulfillment || market + " · " + meta.currency}
+                </small>
               </div>
             ) : (
               <p>在商品页点击扩展图标授权。临时测算不保存商品输入。</p>
             )}
           </div>
         </div>
+        {currencyMismatch && (
+          <p className="alert">
+            页面显示价为 {x!.displayPrice}，与{meta.label}币种（{meta.currency}
+            ）不一致，已留空售价。请手填 {meta.currency} 售价或切换页面币种。
+          </p>
+        )}
         <div className="grid main">
           {field("price")}
           {catPicker}
@@ -1071,12 +1202,14 @@ export function Worksheet({
       <section>
         {quickInputs}
         <div className="grid">
-          {field(
-            "placement",
-            placement === undefined
-              ? "无则填 0"
-              : placementSource + " " + usd(placement),
-          )}
+          {meta.hasPlacement
+            ? field(
+                "placement",
+                placement === undefined
+                  ? "无则填 0"
+                  : placementSource + " " + usd(placement),
+              )
+            : field("vat", "默认 " + (s.vat ?? meta.defaultVat) + "%")}
         </div>
         {values.buy !== undefined && (
           <>
@@ -1096,7 +1229,12 @@ export function Worksheet({
       <Group title="商品与费用修正" note="按子 ASIN 保存">
         <div className="grid">
           <label>
-            预计销售日 · 美国西部
+            预计销售日 ·{" "}
+            {market === "US"
+              ? "美国西部"
+              : market === "DE"
+                ? "德国柏林"
+                : "英国伦敦"}
             <input
               type="date"
               value={values.date}
@@ -1142,12 +1280,22 @@ export function Worksheet({
           ).map((k) => field(k))}
         </div>
         <p>
-          售价不含销售税。促销减价只填未扣部分，券服务费单列。广告按件覆盖
+          {meta.hasPlacement
+            ? "售价不含销售税。"
+            : "售价含 VAT（默认按设置扣税，可按单品覆写；无入库配置费）。"}
+          促销减价只填未扣部分，券服务费单列。广告按件覆盖
           TACOS，含税或含清关渠道跳过对应费用。采购价已含费用勿再填。手填金额跨销售日期保持不变。
         </p>
         <button onClick={() => edit({}, true)}>清空本商品修正</button>
       </Group>
-      <Group title="渠道成本对照" open note="人民币 / 美元">
+      <Group
+        title="渠道成本对照"
+        open
+        note={
+          "人民币 / " +
+          (market === "US" ? "美元" : market === "DE" ? "欧元" : "英镑")
+        }
+      >
         {table(breakdown)}
         <p>
           含采购价的关税、报损在填写实际采购价后显示确切金额，反推始终联算。
@@ -1168,8 +1316,12 @@ export function Worksheet({
           {ship?.v &&
             ship.v.name +
               " " +
-              ship.v.lb.toFixed(4) +
-              " lb · " +
+              (ship.v.unit === "g"
+                ? (ship.v.g ?? 0) >= 1000
+                  ? +((ship.v.g ?? 0) / 1000).toFixed(3) + " kg"
+                  : Math.round(ship.v.g ?? 0) + " g"
+                : ship.v.lb.toFixed(4) + " lb") +
+              " · " +
               weightBand(ship.v).label +
               " · " +
               deliveryLabel(values, rule) +
@@ -1191,11 +1343,31 @@ export function Worksheet({
             : (storageResult?.v?.versions.join(" / ") ?? "待补充")}
         </p>
         <p>
-          入库配置 · {placementSource} {usd(placement)}{" "}
-          {placementSource === "单仓上限" && at(r.placement, values.date)?.from}
+          {meta.hasPlacement ? (
+            <>
+              入库配置 · {placementSource} {usd(placement)}{" "}
+              {placementSource === "单仓上限" &&
+                at(r.placement, values.date)?.from}
+            </>
+          ) : (
+            <>
+              税费 · VAT {vatRate}%（{usd(vatCost)}）
+              {dsfRate > 0 ? " · DSF " + dsfRate + "%（" + usd(dsfCost) + "）" : ""}
+              {market === "DE"
+                ? s.cep
+                  ? " · 中欧计划 CEP"
+                  : " · DE 单仓"
+                : ""}
+              {" · 无入库配置费"}
+            </>
+          )}
           　头程 · 渠道规则和用户报价。营销、退货、其他费用 · 手填或默认假设。
         </p>
-        <SeasonList rows={seasons} manual={values.fba !== undefined} />
+        <SeasonList
+          rows={seasons}
+          manual={values.fba !== undefined}
+          market={market}
+        />
         <p>各期含适用的燃油附加费。完整来源及复核日期见设置。</p>
         {x && (
           <>
@@ -1220,7 +1392,11 @@ export function Worksheet({
       <div className="buttons">
         <Copy text={summary}>复制完整结果</Copy>
         <a
-          href="https://sellercentral.amazon.com/revcalpublic"
+          href={
+            "https://sellercentral.amazon." +
+            (market === "US" ? "com" : market === "DE" ? "de" : "co.uk") +
+            "/revcalpublic"
+          }
           target="_blank"
           rel="noreferrer"
         >

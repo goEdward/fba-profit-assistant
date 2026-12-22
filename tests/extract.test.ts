@@ -106,18 +106,29 @@ it("旧标题未刷新时仅使用已选且 ASIN 匹配的色卡", () => {
   d.querySelector<HTMLInputElement>("#ASIN")!.value = "B08XVVJ992";
   expect(extract(d)?.variant).toBe("");
 });
-it.each(["USD8.59", "8,59 €", "€8.59", "EUR 8,59"])(
-  "德国站仅预览实际显示货币 %s",
+it("德国站跨币种展示 USD 时保留显示价且不误填欧元数值", () => {
+  const a = extract(
+    doc(
+      `<div id="corePrice_feature_div"><span class="a-price apex-pricetopay-value"><span class="a-offscreen">USD8.59</span></span><span class="a-price apex-priceperunit-value"><span class="a-offscreen">USD17.18</span></span></div>`,
+      "https://www.amazon.de/dp/B008YETL18",
+    ),
+  )!;
+  expect(a.displayPrice).toBe("USD 8.59");
+  expect(a.currency).toBe("EUR");
+  expect(a.price).toBeUndefined();
+});
+it.each(["8,59 €", "€8.59", "EUR 8,59"])(
+  "德国站同币种 EUR 价格解析 %s",
   (v) => {
     const a = extract(
       doc(
-        `<div id="corePrice_feature_div"><span class="a-price apex-pricetopay-value"><span class="a-offscreen">${v}</span></span><span class="a-price apex-priceperunit-value"><span class="a-offscreen">USD17.18</span></span></div>`,
+        `<div id="corePrice_feature_div"><span class="a-price apex-pricetopay-value"><span class="a-offscreen">${v}</span></span><span class="a-price apex-priceperunit-value"><span class="a-offscreen">€17.18</span></span></div>`,
         "https://www.amazon.de/dp/B008YETL18",
       ),
     )!;
-    expect(a.displayPrice).toBe(v.replace("USD8", "USD 8"));
+    expect(a.displayPrice).toBe(v);
     expect(a.currency).toBe("EUR");
-    expect(a.price).toBeUndefined();
+    expect(a.price).toBe(8.59);
   },
 );
 it("德国站分离商品、销售包装和变体的显示价", () => {

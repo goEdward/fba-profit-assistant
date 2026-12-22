@@ -1,0 +1,462 @@
+{
+  "placement": [],
+  "delivery": [
+    {
+      "market": "DE",
+      "currency": "EUR",
+      "type": "delivery",
+      "scheme": "eu",
+      "from": "2026-01-15",
+      "to": "2026-10-14",
+      "source": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "checked": "2026-12-22",
+      "scope": "德国站本地 FBA（默认非 CEP 德仓单仓价，含 €0.26；开启 CEP 减 €0.26）；淡季费率，燃油附加费另计",
+      "peak": false,
+      "sizeSource": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "lowSource": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "lowMax": 20,
+      "lowRestrictedMax": 11,
+      "lowRestrictedCats": [
+        "美容健康",
+        "营养保健",
+        "工业科学",
+        "办公用品",
+        "食品",
+        "图书",
+        "厨房用品"
+      ],
+      "selectedCats": [
+        "服装配饰",
+        "鞋靴",
+        "箱包",
+        "食品",
+        "宠物食品服饰",
+        "家居织物"
+      ],
+      "divisor": 5000,
+      "dangerAdd": 0.1,
+      "cepDiscount": 0.26,
+      "envelopes": [
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 20, "lowFee": 1.87, "fee": 2.33 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 40, "lowFee": 1.9, "fee": 2.37 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 60, "lowFee": 1.92, "fee": 2.39 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 80, "lowFee": 2.06, "fee": 2.52 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 100, "lowFee": 2.09, "fee": 2.54 },
+        { "name": "标准信封", "maxCm": [33, 23, 2.5], "maxG": 210, "lowFee": 2.12, "fee": 2.57 },
+        { "name": "标准信封", "maxCm": [33, 23, 2.5], "maxG": 460, "lowFee": 2.28, "fee": 2.68 },
+        { "name": "大号信封", "maxCm": [33, 23, 4], "maxG": 960, "lowFee": 2.65, "fee": 3.04 },
+        { "name": "超大信封", "maxCm": [33, 23, 6], "maxG": 960, "lowFee": 3.04, "fee": 3.42 }
+      ],
+      "lowParcels": [
+        { "name": "低价小包裹", "maxCm": [35, 25, 12], "maxG": 150, "fee": 3.04 },
+        { "name": "低价小包裹", "maxCm": [35, 25, 12], "maxG": 400, "fee": 3.25 }
+      ],
+      "parcels": [
+        {
+          "name": "小包裹",
+          "maxCm": [35, 25, 12],
+          "maxUnitG": 3900,
+          "maxDimG": 2100,
+          "tiers": [
+            [150, 3.38],
+            [400, 3.39],
+            [900, 3.4],
+            [1400, 3.41],
+            [1900, 3.43],
+            [3900, 4.54]
+          ]
+        },
+        {
+          "name": "标准包裹",
+          "maxCm": [45, 34, 26],
+          "maxUnitG": 11900,
+          "maxDimG": 7960,
+          "tiers": [
+            [150, 3.39],
+            [400, 3.42],
+            [900, 3.44],
+            [1400, 3.93],
+            [1900, 3.95],
+            [2900, 4.55],
+            [3900, 5.09],
+            [5900, 5.22],
+            [8900, 6.03],
+            [11900, 6.65]
+          ]
+        }
+      ],
+      "selectedParcels": [
+        { "name": "特定品类小包裹 1", "maxCm": [35, 25, 7], "maxUnitG": 3900, "baseFee": 3.3, "stepFee": 0.05 },
+        { "name": "特定品类小包裹 2", "maxCm": [35, 25, 9], "maxUnitG": 3900, "baseFee": 3.34, "stepFee": 0.06 },
+        { "name": "特定品类小包裹 3", "maxCm": [35, 25, 12], "maxUnitG": 3900, "baseFee": 3.38, "stepFee": 0.07 },
+        { "name": "特定品类中包裹 1", "maxCm": [40, 30, 6], "maxUnitG": 11900, "baseFee": 3.5, "stepFee": 0.07 },
+        { "name": "特定品类中包裹 2", "maxCm": [40, 30, 20], "maxUnitG": 11900, "baseFee": 3.73, "stepFee": 0.07 },
+        { "name": "特定品类大包裹 1", "maxCm": [45, 34, 10], "maxUnitG": 11900, "baseFee": 3.97, "stepFee": 0.07 },
+        { "name": "特定品类大包裹 2", "maxCm": [45, 34, 26], "maxUnitG": 11900, "baseFee": 4.38, "stepFee": 0.08 }
+      ],
+      "oversize": [
+        { "name": "小型大件", "maxCm": [61, 46, 46], "maxUnitG": 1760, "maxDimG": 25820, "baseG": 760, "baseFee": 4.56, "perKg": 0.18 },
+        { "name": "标准轻大件", "maxCm": [101, 60, 60], "maxUnitG": 15000, "maxDimG": 72720, "baseG": 760, "baseFee": 4.59, "perKg": 0.18 },
+        { "name": "标准重大件", "maxCm": [101, 60, 60], "minUnitG": 15000, "maxUnitG": 23000, "maxDimG": 72720, "baseG": 15760, "baseFee": 7.25, "perKg": 0.07 },
+        { "name": "标准超大件", "maxCm": [120, 60, 60], "maxUnitG": 23000, "maxDimG": 86400, "baseG": 760, "baseFee": 6.06, "perKg": 0.08 },
+        { "name": "笨重大件", "maxLongest": 175, "maxGirth": 360, "maxUnitG": 23000, "maxDimG": 126000, "baseG": 760, "baseFee": 8.24, "perKg": 0.27 },
+        { "name": "重型大件", "maxLongest": 175, "maxGirth": 360, "minUnitG": 23000, "maxUnitG": 31500, "maxDimG": 126000, "baseG": 31500, "baseFee": 13, "perKg": 0.15 },
+        {
+          "name": "特殊大件",
+          "special": true,
+          "maxUnitG": 1000000,
+          "baseG": 60000,
+          "baseFee": 51.99,
+          "perKg": 0.36,
+          "specialTiers": [
+            [30000, 21.3],
+            [40000, 24.19],
+            [50000, 47.98],
+            [60000, 51.99]
+          ]
+        }
+      ]
+    },
+    {
+      "market": "DE",
+      "currency": "EUR",
+      "type": "delivery",
+      "scheme": "eu",
+      "from": "2026-10-15",
+      "to": "2027-01-14",
+      "source": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "checked": "2026-12-22",
+      "scope": "德国站 2026 旺季本地 FBA（非 CEP 德仓单仓价，低价/大件/服装不加旺季费，燃油附加费另计）",
+      "peak": true,
+      "sizeSource": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "lowSource": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "lowMax": 20,
+      "lowRestrictedMax": 11,
+      "lowRestrictedCats": [
+        "美容健康",
+        "营养保健",
+        "工业科学",
+        "办公用品",
+        "食品",
+        "图书",
+        "厨房用品"
+      ],
+      "selectedCats": [
+        "服装配饰",
+        "鞋靴",
+        "箱包",
+        "食品",
+        "宠物食品服饰",
+        "家居织物"
+      ],
+      "divisor": 5000,
+      "dangerAdd": 0.1,
+      "cepDiscount": 0.26,
+      "envelopes": [
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 20, "lowFee": 1.87, "fee": 2.33 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 40, "lowFee": 1.9, "fee": 2.37 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 60, "lowFee": 1.92, "fee": 2.39 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 80, "lowFee": 2.06, "fee": 2.52 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 100, "lowFee": 2.09, "fee": 2.54 },
+        { "name": "标准信封", "maxCm": [33, 23, 2.5], "maxG": 210, "lowFee": 2.12, "fee": 2.57 },
+        { "name": "标准信封", "maxCm": [33, 23, 2.5], "maxG": 460, "lowFee": 2.28, "fee": 2.68 },
+        { "name": "大号信封", "maxCm": [33, 23, 4], "maxG": 960, "lowFee": 2.65, "fee": 3.04 },
+        { "name": "超大信封", "maxCm": [33, 23, 6], "maxG": 960, "lowFee": 3.04, "fee": 3.42 }
+      ],
+      "lowParcels": [
+        { "name": "低价小包裹", "maxCm": [35, 25, 12], "maxG": 150, "fee": 3.04 },
+        { "name": "低价小包裹", "maxCm": [35, 25, 12], "maxG": 400, "fee": 3.25 }
+      ],
+      "parcels": [
+        {
+          "name": "小包裹",
+          "maxCm": [35, 25, 12],
+          "maxUnitG": 3900,
+          "maxDimG": 2100,
+          "tiers": [
+            [150, 3.59],
+            [400, 3.6],
+            [900, 3.61],
+            [1400, 3.63],
+            [1900, 3.65],
+            [3900, 4.83]
+          ]
+        },
+        {
+          "name": "标准包裹",
+          "maxCm": [45, 34, 26],
+          "maxUnitG": 11900,
+          "maxDimG": 7960,
+          "tiers": [
+            [150, 3.6],
+            [400, 3.64],
+            [900, 3.66],
+            [1400, 4.18],
+            [1900, 4.2],
+            [2900, 4.84],
+            [3900, 5.42],
+            [5900, 5.56],
+            [8900, 6.42],
+            [11900, 7.09]
+          ]
+        }
+      ],
+      "selectedParcels": [
+        { "name": "特定品类小包裹 1", "maxCm": [35, 25, 7], "maxUnitG": 3900, "baseFee": 3.51, "stepFee": 0.05 },
+        { "name": "特定品类小包裹 2", "maxCm": [35, 25, 9], "maxUnitG": 3900, "baseFee": 3.55, "stepFee": 0.06 },
+        { "name": "特定品类小包裹 3", "maxCm": [35, 25, 12], "maxUnitG": 3900, "baseFee": 3.59, "stepFee": 0.07 },
+        { "name": "特定品类中包裹 1", "maxCm": [40, 30, 6], "maxUnitG": 11900, "baseFee": 3.72, "stepFee": 0.07 },
+        { "name": "特定品类中包裹 2", "maxCm": [40, 30, 20], "maxUnitG": 11900, "baseFee": 3.97, "stepFee": 0.07 },
+        { "name": "特定品类大包裹 1", "maxCm": [45, 34, 10], "maxUnitG": 11900, "baseFee": 4.22, "stepFee": 0.07 },
+        { "name": "特定品类大包裹 2", "maxCm": [45, 34, 26], "maxUnitG": 11900, "baseFee": 4.66, "stepFee": 0.09 }
+      ],
+      "apparelParcels": [
+        { "name": "服装小包裹 1", "maxCm": [35, 25, 7], "maxUnitG": 3900, "baseFee": 3.3, "stepFee": 0.05 },
+        { "name": "服装小包裹 2", "maxCm": [35, 25, 9], "maxUnitG": 3900, "baseFee": 3.34, "stepFee": 0.06 },
+        { "name": "服装小包裹 3", "maxCm": [35, 25, 12], "maxUnitG": 3900, "baseFee": 3.38, "stepFee": 0.07 },
+        { "name": "服装中包裹 1", "maxCm": [40, 30, 6], "maxUnitG": 11900, "baseFee": 3.5, "stepFee": 0.07 },
+        { "name": "服装中包裹 2", "maxCm": [40, 30, 20], "maxUnitG": 11900, "baseFee": 3.73, "stepFee": 0.07 },
+        { "name": "服装大包裹 1", "maxCm": [45, 34, 10], "maxUnitG": 11900, "baseFee": 3.97, "stepFee": 0.07 },
+        { "name": "服装大包裹 2", "maxCm": [45, 34, 26], "maxUnitG": 11900, "baseFee": 4.38, "stepFee": 0.08 }
+      ],
+      "oversize": [
+        { "name": "小型大件", "maxCm": [61, 46, 46], "maxUnitG": 1760, "maxDimG": 25820, "baseG": 760, "baseFee": 4.56, "perKg": 0.18 },
+        { "name": "标准轻大件", "maxCm": [101, 60, 60], "maxUnitG": 15000, "maxDimG": 72720, "baseG": 760, "baseFee": 4.59, "perKg": 0.18 },
+        { "name": "标准重大件", "maxCm": [101, 60, 60], "minUnitG": 15000, "maxUnitG": 23000, "maxDimG": 72720, "baseG": 15760, "baseFee": 7.25, "perKg": 0.07 },
+        { "name": "标准超大件", "maxCm": [120, 60, 60], "maxUnitG": 23000, "maxDimG": 86400, "baseG": 760, "baseFee": 6.06, "perKg": 0.08 },
+        { "name": "笨重大件", "maxLongest": 175, "maxGirth": 360, "maxUnitG": 23000, "maxDimG": 126000, "baseG": 760, "baseFee": 8.24, "perKg": 0.27 },
+        { "name": "重型大件", "maxLongest": 175, "maxGirth": 360, "minUnitG": 23000, "maxUnitG": 31500, "maxDimG": 126000, "baseG": 31500, "baseFee": 13, "perKg": 0.15 },
+        {
+          "name": "特殊大件",
+          "special": true,
+          "maxUnitG": 1000000,
+          "baseG": 60000,
+          "baseFee": 51.99,
+          "perKg": 0.36,
+          "specialTiers": [
+            [30000, 21.3],
+            [40000, 24.19],
+            [50000, 47.98],
+            [60000, 51.99]
+          ]
+        }
+      ]
+    },
+    {
+      "market": "DE",
+      "currency": "EUR",
+      "type": "delivery",
+      "scheme": "eu",
+      "from": "2027-01-15",
+      "to": "2027-12-31",
+      "source": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "checked": "2026-12-22",
+      "scope": "2027-01-15 起按淡季基线估算（低价 FBA 扩展至全品类 ≤€20）；待官方 2027 PDF 发布后可导入覆盖",
+      "peak": false,
+      "sizeSource": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "lowSource": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "lowMax": 20,
+      "lowRestrictedMax": 20,
+      "lowRestrictedCats": [],
+      "selectedCats": [
+        "服装配饰",
+        "鞋靴",
+        "箱包",
+        "食品",
+        "宠物食品服饰",
+        "家居织物"
+      ],
+      "divisor": 5000,
+      "dangerAdd": 0.1,
+      "cepDiscount": 0.26,
+      "envelopes": [
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 20, "lowFee": 1.87, "fee": 2.33 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 40, "lowFee": 1.9, "fee": 2.37 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 60, "lowFee": 1.92, "fee": 2.39 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 80, "lowFee": 2.06, "fee": 2.52 },
+        { "name": "轻型信封", "maxCm": [33, 23, 2.5], "maxG": 100, "lowFee": 2.09, "fee": 2.54 },
+        { "name": "标准信封", "maxCm": [33, 23, 2.5], "maxG": 210, "lowFee": 2.12, "fee": 2.57 },
+        { "name": "标准信封", "maxCm": [33, 23, 2.5], "maxG": 460, "lowFee": 2.28, "fee": 2.68 },
+        { "name": "大号信封", "maxCm": [33, 23, 4], "maxG": 960, "lowFee": 2.65, "fee": 3.04 },
+        { "name": "超大信封", "maxCm": [33, 23, 6], "maxG": 960, "lowFee": 3.04, "fee": 3.42 }
+      ],
+      "lowParcels": [
+        { "name": "低价小包裹", "maxCm": [35, 25, 12], "maxG": 150, "fee": 3.04 },
+        { "name": "低价小包裹", "maxCm": [35, 25, 12], "maxG": 400, "fee": 3.25 }
+      ],
+      "parcels": [
+        {
+          "name": "小包裹",
+          "maxCm": [35, 25, 12],
+          "maxUnitG": 3900,
+          "maxDimG": 2100,
+          "tiers": [
+            [150, 3.38],
+            [400, 3.39],
+            [900, 3.4],
+            [1400, 3.41],
+            [1900, 3.43],
+            [3900, 4.54]
+          ]
+        },
+        {
+          "name": "标准包裹",
+          "maxCm": [45, 34, 26],
+          "maxUnitG": 11900,
+          "maxDimG": 7960,
+          "tiers": [
+            [150, 3.39],
+            [400, 3.42],
+            [900, 3.44],
+            [1400, 3.93],
+            [1900, 3.95],
+            [2900, 4.55],
+            [3900, 5.09],
+            [5900, 5.22],
+            [8900, 6.03],
+            [11900, 6.65]
+          ]
+        }
+      ],
+      "selectedParcels": [
+        { "name": "特定品类小包裹 1", "maxCm": [35, 25, 7], "maxUnitG": 3900, "baseFee": 3.3, "stepFee": 0.05 },
+        { "name": "特定品类小包裹 2", "maxCm": [35, 25, 9], "maxUnitG": 3900, "baseFee": 3.34, "stepFee": 0.06 },
+        { "name": "特定品类小包裹 3", "maxCm": [35, 25, 12], "maxUnitG": 3900, "baseFee": 3.38, "stepFee": 0.07 },
+        { "name": "特定品类中包裹 1", "maxCm": [40, 30, 6], "maxUnitG": 11900, "baseFee": 3.5, "stepFee": 0.07 },
+        { "name": "特定品类中包裹 2", "maxCm": [40, 30, 20], "maxUnitG": 11900, "baseFee": 3.73, "stepFee": 0.07 },
+        { "name": "特定品类大包裹 1", "maxCm": [45, 34, 10], "maxUnitG": 11900, "baseFee": 3.97, "stepFee": 0.07 },
+        { "name": "特定品类大包裹 2", "maxCm": [45, 34, 26], "maxUnitG": 11900, "baseFee": 4.38, "stepFee": 0.08 }
+      ],
+      "oversize": [
+        { "name": "小型大件", "maxCm": [61, 46, 46], "maxUnitG": 1760, "maxDimG": 25820, "baseG": 760, "baseFee": 4.56, "perKg": 0.18 },
+        { "name": "标准轻大件", "maxCm": [101, 60, 60], "maxUnitG": 15000, "maxDimG": 72720, "baseG": 760, "baseFee": 4.59, "perKg": 0.18 },
+        { "name": "标准重大件", "maxCm": [101, 60, 60], "minUnitG": 15000, "maxUnitG": 23000, "maxDimG": 72720, "baseG": 15760, "baseFee": 7.25, "perKg": 0.07 },
+        { "name": "标准超大件", "maxCm": [120, 60, 60], "maxUnitG": 23000, "maxDimG": 86400, "baseG": 760, "baseFee": 6.06, "perKg": 0.08 },
+        { "name": "笨重大件", "maxLongest": 175, "maxGirth": 360, "maxUnitG": 23000, "maxDimG": 126000, "baseG": 760, "baseFee": 8.24, "perKg": 0.27 },
+        { "name": "重型大件", "maxLongest": 175, "maxGirth": 360, "minUnitG": 23000, "maxUnitG": 31500, "maxDimG": 126000, "baseG": 31500, "baseFee": 13, "perKg": 0.15 },
+        {
+          "name": "特殊大件",
+          "special": true,
+          "maxUnitG": 1000000,
+          "baseG": 60000,
+          "baseFee": 51.99,
+          "perKg": 0.36,
+          "specialTiers": [
+            [30000, 21.3],
+            [40000, 24.19],
+            [50000, 47.98],
+            [60000, 51.99]
+          ]
+        }
+      ]
+    }
+  ],
+  "fuel": [
+    {
+      "market": "DE",
+      "currency": "EUR",
+      "type": "fuel",
+      "from": "2026-01-15",
+      "to": "2026-04-16",
+      "source": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "checked": "2026-12-22",
+      "scope": "2026-04-17 前无燃油物流附加费",
+      "percent": 0
+    },
+    {
+      "market": "DE",
+      "currency": "EUR",
+      "type": "fuel",
+      "from": "2026-04-17",
+      "to": "2026-11-01",
+      "source": "https://m.media-amazon.com/images/G/02/sell/images/260630-FBA-Rate-Card-EN1.pdf",
+      "checked": "2026-12-22",
+      "scope": "2026-04-17 至 2026-11-01 燃油与物流附加费 1.5%",
+      "percent": 1.5
+    },
+    {
+      "market": "DE",
+      "currency": "EUR",
+      "type": "fuel",
+      "from": "2026-11-02",
+      "to": "2027-12-31",
+      "source": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "checked": "2026-12-22",
+      "scope": "2026-11-02 起燃油与物流附加费上调至 2%",
+      "percent": 2
+    }
+  ],
+  "referral": [
+    {
+      "market": "DE",
+      "currency": "EUR",
+      "type": "referral",
+      "from": "2026-01-15",
+      "to": "2027-12-31",
+      "source": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "checked": "2026-12-22",
+      "scope": "德国站 2026 销售佣金表（按含税售价计费，最低 €0.30）",
+      "cats": {
+        "其他已确认": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "家居用品": { "min": 0.3, "mode": "whole", "bands": [[20, 8]], "percent": 15 },
+        "厨房用品": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "家居织物": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "宠物普通": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "宠物食品服饰": { "min": 0.3, "mode": "whole", "bands": [[10, 5]], "percent": 15 },
+        "鞋靴": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "箱包": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "庭院花园": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "办公用品": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "运动户外": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "玩具游戏": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "工具家装": { "min": 0.3, "mode": "whole", "bands": [], "percent": 13 },
+        "乐器影音": { "min": 0.3, "mode": "whole", "bands": [], "percent": 12 },
+        "电脑": { "min": 0.3, "mode": "whole", "bands": [], "percent": 7 },
+        "消费电子": { "min": 0.3, "mode": "whole", "bands": [], "percent": 7 },
+        "大家电": { "min": 0.3, "mode": "whole", "bands": [], "percent": 7 },
+        "汽车动力": { "min": 0.3, "mode": "parts", "bands": [[50, 15]], "percent": 9 },
+        "工业科学": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "母婴": { "min": 0.3, "mode": "whole", "bands": [[10, 8]], "percent": 15 },
+        "美容健康": { "min": 0.3, "mode": "whole", "bands": [[10, 8]], "percent": 15 },
+        "营养保健": { "min": 0.3, "mode": "whole", "bands": [[10, 5]], "percent": 15 },
+        "食品": { "min": 0.3, "mode": "whole", "bands": [[10, 5]], "percent": 15 },
+        "服装配饰": { "min": 0.3, "mode": "whole", "bands": [[15, 5], [20, 10]], "percent": 15, "tail": [45, 7] },
+        "电子配件": { "min": 0.3, "mode": "parts", "bands": [[100, 15]], "percent": 8 },
+        "家具": { "min": 0.3, "mode": "parts", "bands": [[200, 15]], "percent": 10 },
+        "紧凑家电": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 },
+        "珠宝": { "min": 0.3, "mode": "parts", "bands": [[250, 20]], "percent": 5 },
+        "钟表": { "min": 0.3, "mode": "parts", "bands": [[250, 15]], "percent": 5 },
+        "图书": { "min": 0.3, "mode": "whole", "bands": [], "percent": 15 }
+      }
+    }
+  ],
+  "storage": [
+    {
+      "market": "DE",
+      "currency": "EUR",
+      "type": "storage",
+      "from": "2026-01-15",
+      "to": "2027-12-31",
+      "source": "https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf",
+      "checked": "2026-12-22",
+      "scope": "德国站按立方米 (€/m³/月) 分摊，含服装鞋包优惠月租与 241 天起超龄附加费",
+      "unified": false,
+      "volumeUnit": "m3",
+      "base": [27.54, 21.78],
+      "peak": [24.66, 12.71],
+      "fashionBase": 19.99,
+      "fashionPeak": 9.24,
+      "danger": [2.46, 5.72, 0, 9.4],
+      "dangerRate": [30, 27.5, 50.51, 43.89],
+      "fashion": ["服装配饰", "鞋靴", "箱包"],
+      "age": [
+        [241, 47.99, 0, 0],
+        [271, 125.16, 0, 125.16],
+        [301, 129.92, 0, 129.92],
+        [331, 135.98, 0, 135.98],
+        [366, 227.63, 0.2, 227.63],
+        [456, 261.97, 0.25, 261.97]
+      ]
+    }
+  ]
+}

@@ -1,17 +1,22 @@
 import type { seasonalFees } from "../calculations/fees";
+import { MARKETS, type Market } from "../rates";
 
 export type Seasons = ReturnType<typeof seasonalFees>;
-const amount = (v?: number) => (v === undefined ? "—" : "$" + v.toFixed(2));
 const short = (iso: string) => iso.slice(2).replaceAll("-", ".");
 export function SeasonList({
   rows,
   manual,
   compact = false,
+  market = "US",
 }: {
   rows: Seasons;
   manual: boolean;
   compact?: boolean;
+  market?: Market;
 }) {
+  const meta = MARKETS[market];
+  const amount = (v?: number) =>
+    v === undefined ? "—" : meta.symbol + v.toFixed(2);
   const active = rows.find((r) => r.selected);
   if (compact) {
     if (!rows.some((r) => r.fee)) return null;
@@ -49,7 +54,7 @@ export function SeasonList({
             : "当前无自动报价，以下仅供参考"}
       </p>
       <div className="seasonRow">
-        <span>美西日期 · 年.月.日</span>
+        <span>{meta.dateLabel.replace("销售日", "日期")} · 年.月.日</span>
         <span>基础</span>
         <span>燃油</span>
         <span>合计</span>

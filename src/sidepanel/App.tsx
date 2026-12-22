@@ -14,10 +14,21 @@ import {
   type Settings,
   type Parcel,
 } from "../storage/model";
-import { refresh, type FX } from "../storage/fx";
+import {
+  fxKey,
+  refresh,
+  type FX,
+} from "../storage/fx";
+import {
+  isSupportedMarket,
+  MARKETS,
+  SUPPORTED_MARKETS,
+  type Market,
+} from "../rates";
 
 export function App({ onClose }: { onClose?: () => void }) {
   const [mini, minimize] = useState(false);
+  const [manualMarket, setManualMarket] = useState<Market>("US");
   const floating = !!onClose;
   const { product: x, confirmation } = useProduct(floating);
   const [lastProduct, setLastProduct] = useState<Listing | null | undefined>(
@@ -27,10 +38,17 @@ export function App({ onClose }: { onClose?: () => void }) {
     if (x !== undefined) setLastProduct(x);
   }, [x]);
   const activeProduct = x !== undefined ? x : lastProduct;
-  const preview = !!activeProduct && activeProduct.market !== "US";
+  const preview =
+    !!activeProduct && !isSupportedMarket(activeProduct.market);
+  const market: Market = isSupportedMarket(activeProduct?.market)
+    ? activeProduct.market
+    : manualMarket;
+  const meta = MARKETS[market];
+  const marketRef = useRef<Market>(market);
+  marketRef.current = market;
   const panel = useRef<HTMLElement>(null);
-  const [s, update] = useState<Settings>(defaults);
-  const committedCommon = useRef<Settings>(defaults());
+  const [s, update] = useState<Settings>(() => defaults(market));
+  const committedCommon = useRef<Settings>(defaults(market));
   const committedParcels = useRef<{ key: string; rows: Parcel[] }>({
     key: "",
     rows: [],
@@ -39,33 +57,50 @@ export function App({ onClose }: { onClose?: () => void }) {
     [status, note] = useState(""),
     [error, warn] = useState("");
   const [show, toggle] = useState(false),
-    [ready, ok] = useState(false);
+    [loadedMarket, setLoadedMarket] = useState<Market | "">("");
+  const ready = loadedMarket === market;
   useEffect(() => {
     if (panel.current) panel.current.scrollTop = 0;
-  }, [show, mini, x?.asin]);
-  const key = settingsKey("US");
+  }, [show, mini, x?.asin, market]);
+  const key = settingsKey(market);
+  const fxStoreKey = fxKey(meta.currency);
   function load(old?: FX, force = false) {
+    const targetMarket = market;
+    const targetCurrency = meta.currency;
     note("检查中…");
     (floating
       ? chrome.runtime
-          .sendMessage({ kind: "fx", force })
+          .sendMessage({ kind: "fx", force, currency: targetCurrency })
           .then((v: FX | null) => {
             if (!v) throw Error();
             return v;
           })
-      : refresh(old, force)
+      : refresh(old, force, targetCurrency)
     )
       .then((data) => {
+        if (marketRef.current !== targetMarket) return;
         save(data);
         note("");
       })
-      .catch(() => note(old ? "请求失败 · 沿用缓存" : "请求失败 · 请手填"));
+      .catch(() => {
+        if (marketRef.current !== targetMarket) return;
+        note(old ? "请求失败 · 沿用缓存" : "请求失败 · 请手填");
+      });
   }
   useEffect(() => {
+    let active = true;
+    setLoadedMarket("");
+    save(undefined);
+    note("");
+    warn("");
+    const fallback = defaults(market);
+    committedCommon.current = fallback;
+    update(fallback);
     chrome.storage.local
-      .get([key, "fx"])
+      .get([key, fxStoreKey])
       .then(async (data) => {
-        const parsed = settingsSchema.safeParse(data[key] ?? defaults());
+        if (!active) return;
+        const parsed = settingsSchema.safeParse(data[key] ?? defaults(market));
         if (parsed.success) {
           const local =
             !parsed.data.initialized && chrome.runtime?.sendMessage
@@ -73,9 +108,12 @@ export function App({ onClose }: { onClose?: () => void }) {
                   .sendMessage({ kind: "rates" })
                   .catch(() => null)
               : null;
-          const next = applyRates(parsed.data, local);
+          if (!active) return;
+          const next = applyRates(parsed.data, local, market);
           if (next !== parsed.data && local) {
-            const saved = (await commit({ type: "init", rates: local })) ?? next;
+            const saved =
+              (await commit({ type: "init", rates: local, market })) ?? next;
+            if (!active) return;
             committedCommon.current = saved;
             update(saved);
           } else {
@@ -83,14 +121,22 @@ export function App({ onClose }: { onClose?: () => void }) {
             update(next);
           }
         } else warn("配置格式异常，暂用默认值");
-        const old = data.fx as FX | undefined;
+        const old = data[fxStoreKey] as FX | undefined;
         save(old);
-        ok(true);
+        setLoadedMarket(market);
       })
-      .catch(() => warn("无法读取本地配置"));
-  }, []);
-  const sku = activeProduct?.market === "US" ? activeProduct.asin : "";
-  const parcelKey = "parcels:US:" + sku;
+      .catch(() => {
+        if (active) warn("无法读取本地配置");
+      });
+    return () => {
+      active = false;
+    };
+  }, [key, fxStoreKey, market]);
+  const sku =
+    activeProduct && isSupportedMarket(activeProduct.market)
+      ? activeProduct.asin
+      : "";
+  const parcelKey = "parcels:" + market + ":" + sku;
   const [damaged, setDamaged] = useState("");
   const [local, setLocal] = useState<{ key: string; rows: Parcel[] }>({
     key: "",
@@ -128,13 +174,13 @@ export function App({ onClose }: { onClose?: () => void }) {
   useEffect(
     () =>
       watch(key, (raw) => {
-        const p = settingsSchema.safeParse(raw ?? defaults());
+        const p = settingsSchema.safeParse(raw ?? defaults(market));
         if (p.success) {
           committedCommon.current = p.data;
           update(p.data);
         } else warn("配置格式异常");
       }),
-    [key],
+    [key, market],
   );
   useEffect(() => {
     if (!sku) return;
@@ -174,6 +220,7 @@ export function App({ onClose }: { onClose?: () => void }) {
         before: baseline,
         after: checked.data,
         sku,
+        market,
       },
       parcelChanged ? (x?.verify ?? (async () => false)) : undefined,
     )
@@ -187,7 +234,7 @@ export function App({ onClose }: { onClose?: () => void }) {
   };
   async function importCommon(v: Settings) {
     const { common } = splitSettings(v);
-    await commit({ type: "import", common });
+    await commit({ type: "import", common, market });
     committedCommon.current = common;
     update(common);
     if (s.fx && !v.fx) load(cache);
@@ -197,14 +244,14 @@ export function App({ onClose }: { onClose?: () => void }) {
     if (!ready || s.fx || preview) return;
     const timer = setInterval(() => load(cache), 3600000);
     return () => clearInterval(timer);
-  }, [ready, s.fx, cache, preview]);
+  }, [ready, s.fx, cache, preview, market]);
   useEffect(() => {
     if (preview) {
       toggle(false);
       return;
     }
     if (ready && !s.fx && (x || !floating)) load(cache);
-  }, [ready, preview, !!x]);
+  }, [ready, preview, !!x, market]);
   const expired = cache && Date.now() - Date.parse(cache.date) > 4 * 86400000;
   const rate = s.fx ?? cache?.rate;
   const fx =
@@ -229,7 +276,22 @@ export function App({ onClose }: { onClose?: () => void }) {
             />
           </svg>
           <b>FBA 选品</b>
-          <small>{show ? "US" : (x?.market ?? "US")}</small>
+          {!activeProduct && !floating ? (
+            <select
+              className="marketSelect"
+              aria-label="切换站点"
+              value={market}
+              onChange={(e) => setManualMarket(e.target.value as Market)}
+            >
+              {SUPPORTED_MARKETS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <small>{show ? market : (x?.market ?? market)}</small>
+          )}
         </div>
         <div className="buttons">
           <button
@@ -268,7 +330,7 @@ export function App({ onClose }: { onClose?: () => void }) {
       </header>
       {!preview && (
         <div className="fx" onClick={() => toggle(true)}>
-          $1 ≈ {fx ? "¥" + fx.toFixed(4) : "待填汇率"} ·{" "}
+          {meta.symbol}1 ≈ {fx ? "¥" + fx.toFixed(4) : "待填汇率"} ·{" "}
           {s.fx
             ? "手动结算"
             : (cache?.date ?? "自动") +
@@ -284,7 +346,7 @@ export function App({ onClose }: { onClose?: () => void }) {
           <button
             onClick={async () => {
               try {
-                await commit({ type: "repairParcels", sku }, x?.verify);
+                await commit({ type: "repairParcels", sku, market }, x?.verify);
                 warn("");
               } catch {
                 warn("重置失败，请核对变体或存储空间");
@@ -301,7 +363,8 @@ export function App({ onClose }: { onClose?: () => void }) {
           正在核对变体，已暂停测算和商品保存。
           {confirmation ? (
             <button onClick={confirmation.accept}>
-              确认 {confirmation.asin} 当前售价 ${confirmation.price.toFixed(2)}
+              确认 {confirmation.asin} 当前售价 {meta.symbol}
+              {confirmation.price.toFixed(2)}
             </button>
           ) : (
             "若持续冲突，请刷新商品页。"
@@ -312,10 +375,8 @@ export function App({ onClose }: { onClose?: () => void }) {
         <>
           <div hidden={show}>
             <Worksheet
-              key={
-                (activeProduct?.market ?? "") +
-                (activeProduct?.asin ?? "manual")
-              }
+              key={market + ":" + (activeProduct?.asin ?? "manual")}
+              market={market}
               floating={floating}
               paused={x === undefined}
               product={activeProduct}
@@ -329,7 +390,8 @@ export function App({ onClose }: { onClose?: () => void }) {
           </div>
           {show && (
             <Preferences
-              key={parcelKey}
+              key={market + ":" + parcelKey}
+              market={market}
               importCommon={importCommon}
               sku={sku}
               s={scoped}

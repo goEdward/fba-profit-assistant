@@ -6,6 +6,7 @@ export function Num({
   hint,
   source,
   tip,
+  estimated = false,
 }: {
   label: string;
   value?: number;
@@ -13,10 +14,14 @@ export function Num({
   hint?: string;
   source?: string;
   tip?: string;
+  estimated?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <label title={tip ?? source}>
+    <label
+      title={tip ?? source}
+      className={estimated ? "fieldEstimated" : undefined}
+    >
       <span>
         {label}
         {source && <small className="source">{source}</small>}

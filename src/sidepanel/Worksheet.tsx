@@ -1,5 +1,9 @@
 import { commit, watch } from "../storage/changes";
-import { autoEstimateEnabled, resolvePack } from "../calculations/package";
+import {
+  autoEstimateEnabled,
+  fillMissingDimsFromWeight,
+  resolvePack,
+} from "../calculations/package";
 import { SeasonList } from "./Seasons";
 import { DeliveryInfo, deliveryLabel } from "./DeliveryInfo";
 import { resolveCategory } from "../extraction/category";
@@ -259,11 +263,35 @@ export function Worksheet({
           : "证据不足";
 
   const {
-    pack,
+    pack: rawPack,
     approx: autoSpecs,
     missing: missingSpecs,
     available,
   } = resolvePack(sp, patch, autoEstimateEnabled(s));
+  const r = s.rates ?? builtinFor(market);
+  const rule = at(r.delivery, patch.date ?? day),
+    ref = at(r.referral, patch.date ?? day);
+  const fbaDivisor =
+    rule?.scheme === "eu"
+      ? rule.divisor
+      : rule
+        ? (rule.divisor * 2.54 ** 3) / 0.45359237
+        : 5000;
+  const routeDivisors = s.routes
+    .filter(
+      (c) =>
+        !c.carton &&
+        c.method !== "fixed" &&
+        c.method !== "cube" &&
+        c.method !== "actual" &&
+        c.divisor > 0,
+    )
+    .map((c) => c.divisor);
+  const deriveDivisor = Math.min(fbaDivisor, ...routeDivisors);
+  const { pack, derived: derivedDims } = fillMissingDimsFromWeight(
+    rawPack,
+    deriveDivisor,
+  );
   const values = {
     ...base(market),
     date: day,
@@ -278,6 +306,14 @@ export function Worksheet({
   };
   const specNames = { l: "长", w: "宽", h: "高", kg: "毛重" } as const;
   const estimatedFields = autoSpecs.map((k) => specNames[k]).join("、");
+  const derivedFieldNames = derivedDims.map((k) => specNames[k]).join("、");
+  const derivedDimValues = derivedDims
+    .map((k) => (values[k] !== undefined ? +values[k]!.toPrecision(6) : ""))
+    .filter(Boolean)
+    .join("×");
+  const derivedNote = derivedDims.length
+    ? `估算尺寸（非真实）：${derivedFieldNames}（${derivedDimValues} cm）为按毛重反推补齐（使最大体积重＜毛重），并非真实尺寸，请手动核对完善。`
+    : "";
   const hasFullDims = !!(
     values.l &&
     values.w &&
@@ -301,13 +337,10 @@ export function Worksheet({
   const parsed = inputSchema.safeParse(values);
   const p = parsed.data;
   const validSettings = settingsSchema.safeParse(s);
-  const r = s.rates ?? builtinFor(market);
   const deliveryOpts =
     s.cep || partialMode
       ? { cep: !!s.cep, allowPartial: !!partialMode }
       : undefined;
-  const rule = at(r.delivery, values.date),
-    ref = at(r.referral, values.date);
   const autoPlacement = meta.hasPlacement
     ? placementEstimate(values, r, calcOpts)
     : undefined;
@@ -462,6 +495,7 @@ export function Worksheet({
     " · FBA " +
     usd(fbaAmount) +
     "\n" +
+    (derivedNote ? "⚠ " + derivedNote + "\n" : "") +
     (partialNote ? "备注：" + partialNote + "\n" : "") +
     (estimatedFields ? estimatedFields + "按商品自身规格估算 · " : "") +
     (meta.hasPlacement
@@ -488,21 +522,31 @@ export function Worksheet({
     );
   const dollar = (n?: number) =>
     n === undefined ? "—" : fx ? dual(n * fx) : usd(n);
+  const isDerivedDim = (k: K) =>
+    derivedDims.some((field) => field === k);
   const src = (k: K) =>
-    autoSpecs.some((field) => field === k)
-      ? "估算"
-      : patch[k] !== undefined && !patch.approx?.includes(k)
-        ? "手填"
-        : x?.source[k]
-          ? "自动"
-          : values[k] === undefined
-            ? ""
-            : "假设";
+    isDerivedDim(k)
+      ? "非真实估算"
+      : autoSpecs.some((field) => field === k)
+        ? "估算"
+        : patch[k] !== undefined && !patch.approx?.includes(k)
+          ? "手填"
+          : x?.source[k]
+            ? "自动"
+            : values[k] === undefined
+              ? ""
+              : "假设";
   const field = (k: K, hint?: string) => (
     <Num
       key={k}
       label={labels[k]}
       source={src(k)}
+      estimated={isDerivedDim(k)}
+      tip={
+        isDerivedDim(k)
+          ? "该边由毛重按最大体积重小于毛重反推补齐，并非真实尺寸，请手动完善"
+          : undefined
+      }
       value={values[k]}
       set={(n) => {
         const delta: Partial<Input> = { [k]: n };
@@ -732,6 +776,7 @@ export function Worksheet({
     "收费类目 · " + (patch.cat ? "手填 " + patch.cat + " · " : "") + basis,
     "毛重 · " + (src("kg") || "缺失"),
     values.approx.length ? "采用商品自身规格估算" : "",
+    derivedNote,
     [values.l, values.w, values.h].map((n) => n ?? "—").join("×") +
       " cm / " +
       (values.kg ?? "—") +
@@ -862,7 +907,9 @@ export function Worksheet({
           <span>
             {dimKg !== undefined ? (
               <>
-                体积重 <b>{dimKg.toFixed(3)} kg</b>（/{sharedDivisor}）
+                {derivedDims.length > 0 ? "估算体积重 " : "体积重 "}
+                <b>{dimKg.toFixed(3)} kg</b>（/{sharedDivisor}
+                {derivedDims.length > 0 ? " · 非真实" : ""}）
               </>
             ) : (
               "缺尺寸（未算体积重）"
@@ -1067,6 +1114,7 @@ export function Worksheet({
       }
       sea={sea}
       air={air}
+      derivedDims={derivedDims}
       onChange={edit}
     />
   );
@@ -1109,11 +1157,11 @@ export function Worksheet({
           <div>
             <div className="line">
               <Copy text={x?.asin ?? ""}>{x?.asin ?? "手动测算"} ⧉</Copy>
-              <small>
+              <small className={derivedDims.length ? "dimEstimated" : undefined}>
                 {[values.l, values.w, values.h]
                   .map((n) => (n ? +n.toFixed(2) : "—"))
                   .join("×")}{" "}
-                cm
+                cm{derivedDims.length ? "（含估算）" : ""}
               </small>
             </div>
             <div className="sub" title={x?.title}>
@@ -1163,6 +1211,7 @@ export function Worksheet({
             {field("h")}
           </div>
         </div>
+        {derivedNote && <p className="alert derivedAlert">⚠ {derivedNote}</p>}
         {!!values.approx.length && (
           <p className="alert">
             {estimatedFields}按商品自身规格估算，请复核。{stopEstimate}
@@ -1361,6 +1410,7 @@ export function Worksheet({
           {field("h")}
           {field("kg")}
         </div>
+        {derivedNote && <p className="alert derivedAlert">⚠ {derivedNote}</p>}
         {!!values.approx.length && (
           <p className="alert">
             {estimatedFields}按商品自身规格估算，请复核。{stopEstimate}

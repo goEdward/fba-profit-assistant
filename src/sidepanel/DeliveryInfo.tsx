@@ -57,6 +57,7 @@ type Props = {
   previewFee: (price: number) => number | undefined;
   sea?: Row;
   air?: Row;
+  derivedDims?: ("l" | "w" | "h")[];
   onChange: (v: Partial<Input>) => void;
 };
 export function DeliveryInfo({
@@ -69,6 +70,7 @@ export function DeliveryInfo({
   previewFee,
   sea,
   air,
+  derivedDims = [],
   onChange,
 }: Props) {
   const meta = MARKETS[market];
@@ -123,7 +125,8 @@ export function DeliveryInfo({
             ? " · 暂按" + (d.chargeBy ?? "毛重")
             : d?.chargeBy
               ? " · " + d.chargeBy
-              : ""}{" "}
+              : ""}
+          {derivedDims.length > 0 && !manual ? "（尺寸估算）" : ""}{" "}
           {open ? "▴" : "▾"}
         </span>
       </button>
@@ -287,6 +290,12 @@ export function DeliveryInfo({
                     <>
                       <br />
                       注：缺包装毛重，暂按体积重估算，若实重更重会增加费用。
+                    </>
+                  )}
+                  {derivedDims.length > 0 && (
+                    <>
+                      <br />
+                      注：包装尺寸含按毛重反推的估算边（非真实尺寸），实际尺寸可能改变尺寸档位与配送费。
                     </>
                   )}
                   <br />

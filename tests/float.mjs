@@ -654,33 +654,99 @@ await wait(300);
 const [pL, pW, pH] = root.querySelectorAll(".packHelp input");
 assert.equal(pL.value, "26");
 assert.equal(pW.value, "2");
-assert.equal(pH.value, "");
+assert.equal(pH.value, "15.4");
 assert.equal(find(".packHelp button"), null);
-assert.match(find(".weightMeta").textContent, /缺尺寸（未算体积重）.*毛重 0\.161 kg.*头程暂按毛重估算/);
-assert.match(find(".dispatchToggle").textContent, /FBA £2\.75.*暂按毛重/);
+assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 1);
+assert.match(root.querySelector(".packHelp .fieldEstimated").textContent, /高 cm.*非真实估算/);
+assert.match(find(".derivedAlert").textContent, /估算尺寸（非真实）：高（15\.4 cm）/);
+assert.match(find(".miniProduct").textContent, /26×2×15\.4 cm（含估算）/);
+assert.match(find(".weightMeta").textContent, /估算体积重 0\.133 kg（\/6000 · 非真实）.*毛重 0\.161 kg.*头程按毛重计费/);
+assert.match(find(".dispatchToggle").textContent, /毛重（尺寸估算）/);
 const [, pRail, pAir] = root.querySelectorAll(".trio input");
 assert.equal(pRail.placeholder, "¥4.03");
 assert.equal(pAir.placeholder, "¥7.73");
-// Manually fill height = 30 cm -> volumetric weight (26*2*30/6000 = 0.260 kg) kicks in immediately.
+// Manually fill height = 30 cm -> real volumetric weight (26*2*30/6000 = 0.260 kg) kicks in immediately.
 await change(pH, 30);
 assert.equal(find(".packHelp button")?.textContent, "恢复估算");
 assert.equal(root.querySelectorAll(".packHelp input").length, 3);
+assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 0);
+assert.equal(find(".derivedAlert"), null);
 assert.match(find(".weightMeta").textContent, /体积重 0\.260 kg（\/6000）.*毛重 0\.161 kg.*头程按体积重计费/);
 assert.equal(pRail.placeholder, "¥6.50");
 assert.equal(pAir.placeholder, "¥12.48");
-// Restore estimate -> clears manual H, keeps L/W inputs open & prefilled, reverts to gross weight.
+// Restore estimate -> clears manual H, keeps L/W/derived H open, reverts to derived non-real H and gross weight.
 find(".packHelp button").click();
 await wait(40);
 assert.equal(find(".packHelp button"), null);
 assert.equal(root.querySelectorAll(".packHelp input").length, 3);
 assert.equal(pL.value, "26");
 assert.equal(pW.value, "2");
-assert.equal(pH.value, "");
-assert.match(find(".weightMeta").textContent, /缺尺寸（未算体积重）.*头程暂按毛重估算/);
+assert.equal(pH.value, "15.4");
+assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 1);
+assert.match(find(".weightMeta").textContent, /估算体积重 0\.133 kg（\/6000 · 非真实）.*头程按毛重计费/);
 assert.equal(pRail.placeholder, "¥4.03");
 find("[title=关闭浮窗]").click();
 await wait(30);
 ukPartial.close();
+
+// Weight-only (0 dims, 500 g): derives all 3 sides (13.5×13.5×13.5) and dynamically re-derives remaining sides when user enters 1 edge.
+const { window: deWeightOnly } = new JSDOM(
+  `<input id=ASIN value="B0DE500001"><h1 id=productTitle>Weight Only Item</h1>
+<div id=wayfinding-breadcrumbs_feature_div><a>Küche, Haushalt &amp; Wohnen</a><a>Aufbewahren &amp; Ordnen</a></div>
+<div id=corePrice_feature_div><span class="a-price apex-pricetopay-value"><span class=a-offscreen>19,99 €</span></span></div>
+<table id=prodDetails><tr><th>Item Weight</th><td>500 g</td></tr></table>`,
+  {
+    url: "https://www.amazon.de/dp/B0DE500001",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  },
+);
+const deWAttach = deWeightOnly.Element.prototype.attachShadow;
+deWeightOnly.Element.prototype.attachShadow = function (...args) {
+  return (root = deWAttach.apply(this, args));
+};
+const deWStore = {};
+deWeightOnly.chrome = {
+  runtime: {
+    id: "test",
+    sendMessage: async (m) => {
+      if (m.kind === "fx")
+        return { base: "EUR", quote: "CNY", date: "2026-12-20", rate: 7.8, updated: Date.now() };
+      if (m.kind === "rates") return {};
+      if (m.kind === "change") return { ok: true };
+      return null;
+    },
+  },
+  storage: {
+    local: {
+      get: async (k) => {
+        if (typeof k === "string") return { [k]: deWStore[k] };
+        const out = {};
+        for (const key of k) if (key in deWStore) out[key] = deWStore[key];
+        return out;
+      },
+      set: async (v) => Object.assign(deWStore, v),
+    },
+  },
+};
+connect(deWeightOnly);
+deWeightOnly.eval(readFileSync("dist/floating.js", "utf8"));
+await wait(300);
+const [dL, dW, dH] = root.querySelectorAll(".packHelp input");
+assert.equal(dL.value, "13.5");
+assert.equal(dW.value, "13.5");
+assert.equal(dH.value, "13.5");
+assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 3);
+assert.match(find(".derivedAlert").textContent, /长、宽、高（13\.5×13\.5×13\.5 cm）/);
+await change(dL, 30);
+assert.equal(dL.value, "30");
+assert.equal(dW.value, "9.1");
+assert.equal(dH.value, "9.1");
+assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 2);
+assert.equal(find(".packHelp button")?.textContent, "恢复估算");
+find("[title=关闭浮窗]").click();
+await wait(30);
+deWeightOnly.close();
 
 console.log(
   "FR preview + DE/UK floating bundle OK: currency mismatch guard, EUR/GBP fees, VAT, UK DSF, zero placement, partial dims & non-collapsing pack inputs.",

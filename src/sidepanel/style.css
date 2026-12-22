@@ -540,3 +540,28 @@ details.classification.mismatch {
   color: var(--ink);
   font-weight: 600;
 }
+.fieldEstimated {
+  color: var(--brown);
+}
+.fieldEstimated .source {
+  background: var(--warning);
+  color: var(--brown);
+  border: 1px solid var(--brown);
+  border-radius: 4px;
+  padding: 0 3px;
+  font-weight: 650;
+}
+.fieldEstimated input {
+  border: 1.5px dashed var(--brown);
+  background: var(--warning);
+  color: var(--brown);
+  font-weight: 600;
+}
+.dimEstimated {
+  color: var(--brown);
+  font-weight: 600;
+}
+.derivedAlert {
+  border: 1px dashed var(--brown);
+  font-weight: 550;
+}

@@ -12,6 +12,7 @@ import {
   weightBand,
 } from "../src/calculations/fees";
 import { freight } from "../src/calculations/freight";
+import { fillMissingDimsFromWeight } from "../src/calculations/package";
 import { quote } from "../src/calculations/profit";
 import { base, defaults, settingsKey, type Input } from "../src/storage/model";
 import { fxKey } from "../src/storage/fx";
@@ -587,5 +588,40 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
       allowPartial: true,
     });
     expect(qD.cap(30)).toBeGreaterThan(0);
+  });
+
+  it("auto-fills 1..3 missing dimensions from gross weight with volumetric weight strictly < gross weight", () => {
+    // 2 known edges (B01J6RN7KW: 26×2×?, 161 g, UK /5000)
+    const oneMissing = fillMissingDimsFromWeight({ l: 26, w: 2, kg: 0.161 }, 5000);
+    expect(oneMissing.derived).toEqual(["h"]);
+    expect(oneMissing.pack.l).toBe(26);
+    expect(oneMissing.pack.w).toBe(2);
+    expect(oneMissing.pack.h).toBe(15.4);
+    expect((26 * 2 * oneMissing.pack.h!) / 5000).toBeLessThan(0.161);
+    expect((26 * 2 * oneMissing.pack.h!) / 6000).toBeLessThan(0.161);
+
+    // 1 known edge (l = 20, 500 g)
+    const twoMissing = fillMissingDimsFromWeight({ l: 20, kg: 0.5 }, 5000);
+    expect(twoMissing.derived).toEqual(["w", "h"]);
+    expect(twoMissing.pack.w).toBe(twoMissing.pack.h);
+    expect((20 * twoMissing.pack.w! * twoMissing.pack.h!) / 5000).toBeLessThan(0.5);
+
+    // 0 known edges (500 g)
+    const allMissing = fillMissingDimsFromWeight({ kg: 0.5 }, 5000);
+    expect(allMissing.derived).toEqual(["l", "w", "h"]);
+    expect(allMissing.pack.l).toBe(13.5);
+    expect(allMissing.pack.w).toBe(13.5);
+    expect(allMissing.pack.h).toBe(13.5);
+    expect((13.5 ** 3) / 5000).toBeLessThan(0.5);
+
+    // Exact boundary stays strictly less than gross weight
+    const exactBoundary = fillMissingDimsFromWeight({ l: 10, w: 10, kg: 0.2 }, 5000);
+    expect(exactBoundary.derived).toEqual(["h"]);
+    expect(exactBoundary.pack.h).toBe(9.9);
+    expect((10 * 10 * exactBoundary.pack.h!) / 5000).toBeLessThan(0.2);
+
+    // Full dims untouched
+    const complete = fillMissingDimsFromWeight({ l: 20, w: 15, h: 10, kg: 0.5 }, 5000);
+    expect(complete.derived).toEqual([]);
   });
 });

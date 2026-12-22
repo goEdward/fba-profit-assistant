@@ -1,5 +1,5 @@
 import { commit, watch } from "../storage/changes";
-import { applyRates } from "../storage/personal";
+import { applyRates, upgradeBuiltinRates } from "../storage/personal";
 import { useState, useEffect, useRef } from "react";
 import { useProduct, type Listing } from "./useProduct";
 import { Preferences } from "./Settings";
@@ -102,17 +102,19 @@ export function App({ onClose }: { onClose?: () => void }) {
         if (!active) return;
         const parsed = settingsSchema.safeParse(data[key] ?? defaults(market));
         if (parsed.success) {
+          const upgraded = upgradeBuiltinRates(parsed.data, market);
           const local =
-            !parsed.data.initialized && chrome.runtime?.sendMessage
+            !upgraded.initialized && chrome.runtime?.sendMessage
               ? await chrome.runtime
                   .sendMessage({ kind: "rates" })
                   .catch(() => null)
               : null;
           if (!active) return;
-          const next = applyRates(parsed.data, local, market);
-          if (next !== parsed.data && local) {
+          const next = applyRates(upgraded, local, market);
+          if (next !== parsed.data) {
             const saved =
-              (await commit({ type: "init", rates: local, market })) ?? next;
+              (await commit({ type: "init", rates: local ?? {}, market })) ??
+              next;
             if (!active) return;
             committedCommon.current = saved;
             update(saved);

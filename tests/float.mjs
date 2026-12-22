@@ -300,7 +300,7 @@ await close();
 console.log(
   "Auto-estimation OK: legacy configuration, instant estimates, edits, opt-out and reopen.",
 );
-// Without .local-rates.json, built-in US defaults (19/75) still calculate caps immediately.
+// Without .local-rates.json, built-in US defaults (25/79) still calculate caps immediately.
 delete data["config:US"];
 const send = w.chrome.runtime.sendMessage;
 w.chrome.runtime.sendMessage = async (m) => (m.kind === "rates" ? {} : send(m));
@@ -312,7 +312,7 @@ w.document.querySelector("#price_inside_buybox").textContent = "$28.99";
 w.eval(readFileSync("dist/floating.js", "utf8"));
 await wait(240);
 assert.match(badge(), /7.62.*服装 · 常规/);
-assert.deepEqual(cards(), ["¥23.07", "−¥29.35", "−¥19.64"]);
+assert.deepEqual(cards(), ["¥16.41", "−¥33.79", "−¥24.08"]);
 find(".dispatchToggle").click();
 await wait(30);
 assert.match(
@@ -682,8 +682,8 @@ await wait(40);
 assert.equal(find(".packHelp > .line button"), null);
 assert.match(find(".dispatchToggle").textContent, /FBA £2\.75.*低价小包裹.*（估算 · 标准小号）/);
 const [, pRail, pAir] = root.querySelectorAll(".trio input");
-assert.equal(pRail.placeholder, "¥4.03");
-assert.equal(pAir.placeholder, "¥7.73");
+assert.equal(pRail.placeholder, "¥3.86");
+assert.equal(pAir.placeholder, "¥5.47");
 // Manually fill height = 30 cm -> real volumetric weight (26*2*30/6000 = 0.260 kg) kicks in immediately.
 await change(pH, 30);
 assert.equal(find(".packHelp > .line button")?.textContent, "恢复估算");
@@ -691,8 +691,8 @@ assert.equal(root.querySelectorAll(".packHelp input").length, 3);
 assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 0);
 assert.equal(find(".derivedAlert"), null);
 assert.match(find(".weightMeta").textContent, /体积重 0\.260 kg（\/6000）.*毛重 0\.161 kg.*头程按体积重计费/);
-assert.equal(pRail.placeholder, "¥6.50");
-assert.equal(pAir.placeholder, "¥12.48");
+assert.equal(pRail.placeholder, "¥6.24");
+assert.equal(pAir.placeholder, "¥8.84");
 // Restore estimate -> clears manual H, keeps L/W/derived H open, reverts to derived non-real H and gross weight.
 find(".packHelp > .line button").click();
 await wait(40);
@@ -703,7 +703,7 @@ assert.equal(pW.value, "2");
 assert.equal(pH.value, "18.5");
 assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 1);
 assert.match(find(".weightMeta").textContent, /估算体积重 0\.160 kg（\/6000 · 非真实）.*头程按毛重计费/);
-assert.equal(pRail.placeholder, "¥4.03");
+assert.equal(pRail.placeholder, "¥3.86");
 find("[title=关闭浮窗]").click();
 await wait(30);
 ukPartial.close();

@@ -83,9 +83,17 @@ export const settingsSchema = z.strictObject({
 });
 export type Settings = z.infer<typeof settingsSchema>;
 export const DEFAULT_RATES: Record<Market, { ocean: number; air: number }> = {
-  US: { ocean: 19, air: 75 },
-  DE: { ocean: 25, air: 50 },
-  UK: { ocean: 25, air: 48 },
+  US: { ocean: 25, air: 79 },
+  DE: { ocean: 24, air: 46 },
+  UK: { ocean: 24, air: 34 },
+};
+export const PREVIOUS_DEFAULT_RATES: Record<
+  Market,
+  ReadonlyArray<{ ocean: number; air: number }>
+> = {
+  US: [{ ocean: 19, air: 75 }],
+  DE: [{ ocean: 25, air: 50 }],
+  UK: [{ ocean: 25, air: 48 }],
 };
 export function defaults(market: Market = "US"): Settings {
   if (market === "DE")

@@ -1,10 +1,43 @@
 import type { Market } from "../rates";
-import { DEFAULT_RATES, type Settings } from "./model";
+import { DEFAULT_RATES, PREVIOUS_DEFAULT_RATES, type Settings } from "./model";
 export type MarketRates = { ocean: number; air: number };
 export type LocalRates = Partial<MarketRates> & {
   DE?: Partial<MarketRates>;
   UK?: Partial<MarketRates>;
 };
+export function upgradeBuiltinRates(
+  s: Settings,
+  market: Market = "US",
+): Settings {
+  const sea = s.routes.find((c) => c.id === "sea");
+  const air = s.routes.find((c) => c.id === "air");
+  if (
+    !sea ||
+    !air ||
+    sea.carton ||
+    air.carton ||
+    sea.method === "fixed" ||
+    air.method === "fixed" ||
+    sea.perCube !== undefined ||
+    air.perCube !== undefined
+  )
+    return s;
+  const matched = PREVIOUS_DEFAULT_RATES[market].some(
+    (prev) => sea.perKg === prev.ocean && air.perKg === prev.air,
+  );
+  if (!matched) return s;
+  const next = DEFAULT_RATES[market];
+  return {
+    ...s,
+    routes: s.routes.map((c) =>
+      c.id === "sea"
+        ? { ...c, perKg: next.ocean }
+        : c.id === "air"
+          ? { ...c, perKg: next.air }
+          : c,
+    ),
+  };
+}
 export function applyRates(
   s: Settings,
   local?: LocalRates,

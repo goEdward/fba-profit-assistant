@@ -10,7 +10,7 @@ import {
   type Parcel,
   type Settings,
 } from "./model";
-import { applyRates, type LocalRates } from "./personal";
+import { applyRates, upgradeBuiltinRates, type LocalRates } from "./personal";
 
 type Change =
   | { type: "repairParcels"; sku: string; market?: Market }
@@ -109,7 +109,11 @@ export async function writeChange(c: Change) {
   const data = await local.get(pk ? [key, pk] : [key]);
   const current = settingsSchema.parse(data[key] ?? defaults(market));
   if (c.type === "init") {
-    const next = applyRates(current, c.rates, market);
+    const next = applyRates(
+      upgradeBuiltinRates(current, market),
+      c.rates,
+      market,
+    );
     if (next !== current) await local.set({ [key]: next });
     return next;
   }

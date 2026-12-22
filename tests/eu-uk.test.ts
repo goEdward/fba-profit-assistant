@@ -20,7 +20,7 @@ import {
 import { quote } from "../src/calculations/profit";
 import { base, defaults, settingsKey, type Input } from "../src/storage/model";
 import { fxKey } from "../src/storage/fx";
-import { applyRates } from "../src/storage/personal";
+import { applyRates, upgradeBuiltinRates } from "../src/storage/personal";
 
 const doc = (body: string, url: string) =>
   new JSDOM(`<!doctype html><body>${body}</body>`, { url }).window.document;
@@ -483,14 +483,14 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
   it("defaults DE & UK to 卡航 + 空运 two-channel layout with built-in rates", () => {
     const usDef = defaults("US");
     expect(usDef.routes.slice(0, 2).map((r) => [r.name, r.perKg, r.divisor])).toEqual([
-      ["美森海派", 19, 6000],
-      ["空派", 75, 6000],
+      ["美森海派", 25, 6000],
+      ["空派", 79, 6000],
     ]);
 
     const deDef = defaults("DE");
     expect(deDef.routes.map((r) => [r.id, r.name, r.method, r.perKg])).toEqual([
-      ["sea", "德国卡航", "max", 25],
-      ["air", "德国空运", "max", 50],
+      ["sea", "德国卡航", "max", 24],
+      ["air", "德国空运", "max", 46],
     ]);
     const deInit = applyRates(deDef, { DE: { ocean: 26, air: 52 } }, "DE");
     expect(deInit.initialized).toBe(true);
@@ -501,8 +501,8 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
 
     const ukDef = defaults("UK");
     expect(ukDef.routes.map((r) => [r.id, r.name, r.method, r.perKg])).toEqual([
-      ["sea", "英国卡航", "max", 25],
-      ["air", "英国空运", "max", 48],
+      ["sea", "英国卡航", "max", 24],
+      ["air", "英国空运", "max", 34],
     ]);
     const ukInit = applyRates(ukDef, { UK: { ocean: 26, air: 49 } }, "UK");
     expect(ukInit.initialized).toBe(true);
@@ -510,6 +510,50 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
       ["英国卡航", 26, 6000],
       ["英国空运", 49, 6000],
     ]);
+  });
+
+  it("upgrades stored previous built-in freight rates without overwriting custom rates", () => {
+    const oldUs = {
+      ...defaults("US"),
+      dark: true,
+      routes: defaults("US").routes.map((r) =>
+        r.id === "sea" ? { ...r, perKg: 19 } : r.id === "air" ? { ...r, perKg: 75 } : r,
+      ),
+    };
+    const nextUs = upgradeBuiltinRates(oldUs, "US");
+    expect(nextUs.dark).toBe(true);
+    expect(nextUs.routes.slice(0, 2).map((r) => r.perKg)).toEqual([25, 79]);
+
+    const oldDe = {
+      ...defaults("DE"),
+      routes: defaults("DE").routes.map((r) =>
+        r.id === "sea" ? { ...r, perKg: 25 } : r.id === "air" ? { ...r, perKg: 50 } : r,
+      ),
+    };
+    expect(upgradeBuiltinRates(oldDe, "DE").routes.map((r) => r.perKg)).toEqual([24, 46]);
+
+    const oldUk = {
+      ...defaults("UK"),
+      routes: defaults("UK").routes.map((r) =>
+        r.id === "sea" ? { ...r, perKg: 25 } : r.id === "air" ? { ...r, perKg: 48 } : r,
+      ),
+    };
+    expect(upgradeBuiltinRates(oldUk, "UK").routes.map((r) => r.perKg)).toEqual([24, 34]);
+
+    const customUs = {
+      ...defaults("US"),
+      routes: defaults("US").routes.map((r) =>
+        r.id === "sea" ? { ...r, perKg: 20 } : r.id === "air" ? { ...r, perKg: 80 } : r,
+      ),
+    };
+    expect(upgradeBuiltinRates(customUs, "US")).toBe(customUs);
+    const partialCustom = {
+      ...defaults("US"),
+      routes: defaults("US").routes.map((r) =>
+        r.id === "sea" ? { ...r, perKg: 19 } : r.id === "air" ? { ...r, perKg: 80 } : r,
+      ),
+    };
+    expect(upgradeBuiltinRates(partialCustom, "US")).toBe(partialCustom);
   });
 
   it("reports volumetric vs gross weight and winning billing basis for freight and FBA", () => {
@@ -555,7 +599,7 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
     const fW = freight(ukDef.routes[0], weightOnly, { allowPartial: true });
     expect(fW.partial).toBe("缺尺寸");
     expect(fW.by).toBe("毛重");
-    expect(fW.cost).toBeCloseTo(0.161 * 25, 2);
+    expect(fW.cost).toBeCloseTo(0.161 * 24, 2);
     const dW = delivery(weightOnly, ukRates, undefined, { allowPartial: true });
     expect(dW.partial).toBe("缺尺寸");
     expect(dW.chargeBy).toBe("毛重");
@@ -581,7 +625,7 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
     const fD = freight(ukDef.routes[0], dimsOnly, { allowPartial: true });
     expect(fD.partial).toBe("缺毛重");
     expect(fD.by).toBe("体积重");
-    expect(fD.cost).toBeCloseTo(((24 * 16 * 6) / 6000) * 25, 2);
+    expect(fD.cost).toBeCloseTo(((24 * 16 * 6) / 6000) * 24, 2);
     const dD = delivery(dimsOnly, ukRates, undefined, { allowPartial: true });
     expect(dD.partial).toBe("缺毛重");
     expect(dD.chargeBy).toBe("体积重");

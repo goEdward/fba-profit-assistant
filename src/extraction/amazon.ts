@@ -403,7 +403,7 @@ export function extract(doc: Document = document, href?: string) {
       .toLowerCase();
     if (market === "DE" || market === "UK") {
       if (
-        /^(verpackungsabmessungen|verpackungsmaße|paketabmessungen|abmessungen des pakets|parcel dimensions|boxed-product dimensions)$/.test(
+        /^(?:verpackungsabmessungen|verpackungsmaße|paketabmessungen|abmessungen des pakets|parcel dimensions|boxed-product dimensions)(?:\s+[ldwhbt]\s*[x×]\s*[ldwhbt](?:\s*[x×]\s*[ldwhbt])?)?$/.test(
           k,
         )
       )
@@ -415,7 +415,7 @@ export function extract(doc: Document = document, href?: string) {
       )
         k = "package weight";
       if (
-        /^(produktabmessungen|artikelabmessungen|größe und\/oder gewicht)$/.test(
+        /^(?:produktabmessungen|artikelabmessungen|größe und\/oder gewicht)(?:\s+[ldwhbt]\s*[x×]\s*[ldwhbt](?:\s*[x×]\s*[ldwhbt])?)?$/.test(
           k,
         )
       )
@@ -428,33 +428,53 @@ export function extract(doc: Document = document, href?: string) {
         .replace(/\b(?:zentimeter|centimetres?)\b/gi, "cm")
         .replace(/\b(?:millimeter|millimetres?)\b/gi, "mm");
     }
-    const pkg =
-      /^(?:item )?(?:package|packaging|shipping) (?:dimensions(?: l ?x ?w ?x ?h)?|weight)$/.test(
-        k,
-      );
+    const dimSuffix = "(?: [ldwhbt] ?[x×] ?[ldwhbt](?: ?[x×] ?[ldwhbt])?)?";
+    const pkg = new RegExp(
+      `^(?:item )?(?:package|packaging|shipping) (?:dimensions${dimSuffix}|weight)$`,
+    ).test(k);
     if (
       !pkg &&
-      !/^(?:product|item) (?:dimensions(?: l ?x ?w ?x ?h)?|weight)$/.test(k)
+      !new RegExp(`^(?:product|item) (?:dimensions${dimSuffix}|weight)$`).test(
+        k,
+      )
     )
       return;
-    const put = (name: string, value?: number) => {
-      if (value && value > 0 && Number.isFinite(value) && !specs[name]) {
+    const put = (name: string, value?: number, replace = false) => {
+      if (
+        value &&
+        value > 0 &&
+        Number.isFinite(value) &&
+        (replace || !specs[name])
+      ) {
         specs[name] = value;
         fields[name] = node;
         source[name] = area + " · " + k;
       }
     };
     if (k.includes("weight")) return put(pkg ? "kg" : "itemKg", weight(v, pkg));
-    const m = v.match(
-      /^(\d+(?:\.\d+)?)\s*(?:["″][LWH]?)?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:["″][LWH]?)?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(inches|inch|in\b|cm|centimeters|mm|["″])/i,
+    const unitScale = (u: string) =>
+      /^c/i.test(u) ? 1 : /^m/i.test(u) ? 0.1 : 2.54;
+    const m3 = v.match(
+      /^(\d+(?:\.\d+)?)\s*(?:["″]\s*(?:th|[ldwhbt])?|(?:th|[ldwhbt]))?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:["″]\s*(?:th|[ldwhbt])?|(?:th|[ldwhbt]))?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:(?:th|[ldwhbt])?\s*(inches|inch|in\b|cm|centimet(?:er|re)s?|mm|millimet(?:er|re)s?)|(["″])(?:\s*(?:th|[ldwhbt]))?)/i,
     );
-    if (m)
+    if (m3) {
+      const scale = unitScale(m3[4] || m3[5]);
+      const hKey = pkg ? "h" : "itemh";
+      const upgradePartial = !specs[hKey];
       ["l", "w", "h"].forEach((a, i) =>
-        put(
-          pkg ? a : "item" + a,
-          +m[i + 1] * (/^c/i.test(m[4]) ? 1 : /mm/i.test(m[4]) ? 0.1 : 2.54),
-        ),
+        put(pkg ? a : "item" + a, +m3[i + 1] * scale, upgradePartial),
       );
+    } else {
+      const m2 = v.match(
+        /^(\d+(?:\.\d+)?)\s*(?:["″]\s*(?:th|[ldwhbt])?|(?:th|[ldwhbt]))?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:(?:th|[ldwhbt])?\s*(inches|inch|in\b|cm|centimet(?:er|re)s?|mm|millimet(?:er|re)s?)|(["″])(?:\s*(?:th|[ldwhbt]))?)/i,
+      );
+      if (m2) {
+        const scale = unitScale(m2[3] || m2[4]);
+        ["l", "w"].forEach((a, i) =>
+          put(pkg ? a : "item" + a, +m2[i + 1] * scale),
+        );
+      }
+    }
     if (v.includes(";"))
       put(pkg ? "kg" : "itemKg", weight(v.slice(v.indexOf(";") + 1), pkg));
   }

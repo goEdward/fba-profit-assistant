@@ -139,6 +139,21 @@ export function resolveCategory(
       const cat = feeCategory(department, market);
       if (cat) ranked.add(cat);
     }
+    // EU/UK BSR omits intermediate breadcrumbs under the combined Home & Kitchen
+    // umbrella (e.g. "Home & Kitchen › Spatulas"). When the full navigation path
+    // already identifies Kitchen, Home Textiles, or Furniture, do not let a
+    // generic Home fallback from that same umbrella trigger a false conflict.
+    if (
+      market !== "US" &&
+      /^(?:küche, haushalt & wohnen|home & kitchen|kitchen & home)$/i.test(
+        department.trim(),
+      ) &&
+      (nav === "厨房用品" || nav === "家居织物" || nav === "家具") &&
+      ranked.size === 1 &&
+      ranked.has("家居用品")
+    ) {
+      ranked.clear();
+    }
   }
   const choices = [...new Set([nav, ...ranked].filter(Boolean))];
   const conflict = choices.length > 1;
@@ -286,7 +301,7 @@ function euFeeCategory(b: string, top: string) {
       return "家居织物";
     if (
       /^(kitchen & dining|küche|厨具)$/.test(top) ||
-      /\b(?:kitchen|cookware|bakeware|tableware|cutlery|dining|coffee|tea|mugs|pots|pans|knives|utensils|food storage)\b|kochen|backen|geschirr|besteck|töpfe|pfannen|kaffee|tee|trinkgefäße|küchenhelfer|küchenutensilien/.test(
+      /\b(?:kitchen|kitchenware|cookware|bakeware|tableware|cutlery|dining|coffee|tea|mugs|pots|pans|knives|utensils|food storage|spatulas?|turners?|whisks?|ladles?|tongs|peelers?|graters?|colanders?|strainers?|sieves?|chopping boards?|cutting boards?|measuring cups?|mixing bowls?|rolling pins?|can openers?|bottle openers?|kettles?|toasters?|blenders?|air fryers?|food processors?|microwaves?|thermos|flasks?|water bottles?|lunch boxes?|baking|roasting)\b|kochen|backen|geschirr|besteck|töpfe|pfannen|kaffee|tee|trinkgefäße|küchenhelfer|küchenutensilien|pfannenwender|teigschaber|schneebesen|schneidebrett|siebe|reiben?|dosenöffner|korkenzieher|wasserkocher|heißluftfritteuse|backformen|vorratsdosen|trinkflaschen|brotdosen/.test(
         sub,
       )
     )

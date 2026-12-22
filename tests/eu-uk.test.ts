@@ -147,6 +147,56 @@ describe("DE/UK DOM extraction & categories", () => {
     expect(deGbp.displayPrice).toBe("£15.00");
   });
 
+  it("extracts axis-labeled 3D (D x W x H) and partial 2D (L x W) dimensions without guessing missing height", () => {
+    const de3d = extract(
+      doc(
+        `<input id="ASIN" value="B09CHJYY2X">
+        <div id="prodDetails"><table>
+          <tr><th>Item Dimensions D x W x H</th><td>11D x 11W x 11H centimetres</td></tr>
+          <tr><th>Item Weight</th><td>990 g</td></tr>
+        </table></div>`,
+        "https://www.amazon.de/dp/B09CHJYY2X",
+      ),
+    )!;
+    expect(de3d.specs).toMatchObject({
+      iteml: 11,
+      itemw: 11,
+      itemh: 11,
+      itemKg: 0.99,
+    });
+
+    const uk2d = extract(
+      doc(
+        `<input id="ASIN" value="B01J6RN7KW">
+        <div id="wayfinding-breadcrumbs_feature_div"><a>Home &amp; Kitchen</a><a>Cooking &amp; Dining</a><a>Kitchen Tools &amp; Gadgets</a><a>Spatulas &amp; Turners</a><a>Spatulas</a></div>
+        <div id="corePrice_feature_div"><span class="a-price priceToPay"><span class="a-offscreen">£6.32</span></span></div>
+        <table id="productOverview_feature_div"><tr><td>Product dimensions</td><td>26L x 2W centimetres</td></tr></table>
+        <div id="prodDetails"><table>
+          <tr><th>Best Sellers Rank</th><td>5,698 in Home &amp; Kitchen (See Top 100 in Home &amp; Kitchen) 8 in Spatulas</td></tr>
+          <tr><th>Item Dimensions L x W</th><td>26L x 2W centimetres</td></tr>
+          <tr><th>Item Weight</th><td>161 g</td></tr>
+        </table></div>`,
+        "https://www.amazon.co.uk/dp/B01J6RN7KW",
+      ),
+    )!;
+    expect(uk2d.price).toBe(6.32);
+    expect(uk2d.specs).toEqual({ iteml: 26, itemw: 2, itemKg: 0.161 });
+    expect(uk2d.specs.itemh).toBeUndefined();
+    const cat = resolveCategory(uk2d.category, uk2d.bsr, "UK");
+    expect(cat.conflict).toBe(false);
+    expect(cat.automatic).toBe("厨房用品");
+
+    // Even an unlisted kitchen/textile BSR leaf under Home & Kitchen must not
+    // conflict with a specific breadcrumb branch.
+    const obscure = resolveCategory(
+      "Home & Kitchen › Cooking & Dining › Pastry Tools › Pastry Brushes",
+      ["Home & Kitchen", "Pastry Brushes"],
+      "UK",
+    );
+    expect(obscure.conflict).toBe(false);
+    expect(obscure.automatic).toBe("厨房用品");
+  });
+
   it("maps DE/UK categories accurately including VMS, Home Textiles, Pet Food, Clothing", () => {
     expect(feeCategory("Drogerie & Körperpflege › Vitamine & Nahrungsergänzung", "DE")).toBe("营养保健");
     expect(feeCategory("Drogerie & Körperpflege › Hautpflege", "DE")).toBe("美容健康");

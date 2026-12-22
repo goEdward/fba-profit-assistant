@@ -113,7 +113,6 @@ export function Worksheet({
     };
   }, [market]);
   const [help, explain] = useState(false);
-  const [editingPack, setEditingPack] = useState(false);
   const [more, expand] = useState(false);
   const key = x ? productKey(x.market, x.asin) : "";
   // Keep unacknowledged fields over incoming storage snapshots. A write
@@ -866,7 +865,7 @@ export function Worksheet({
                 体积重 <b>{dimKg.toFixed(3)} kg</b>（/{sharedDivisor}）
               </>
             ) : (
-              "缺尺寸（体积重未知）"
+              "缺尺寸（未算体积重）"
             )}
             {actualKg ? ` · 毛重 ${actualKg.toFixed(3)} kg` : " · 缺毛重"}
           </span>
@@ -1006,9 +1005,37 @@ export function Worksheet({
       />
     </label>
   );
-  const itemEstimate = x && available.length > 0 && (
-    <button type="button" onClick={() => edit({ itemEstimate: true })}>
-      恢复估算 · {available.map((k) => specNames[k]).join("、")}
+  const hasManualPack = (["l", "w", "h", "kg"] as const).some(
+    (k) => patch[k] !== undefined && !patch.approx?.includes(k),
+  );
+  const canRestorePack = !!x && (hasManualPack || available.length > 0);
+  const restorePack = canRestorePack && (
+    <button
+      type="button"
+      title={
+        available.length > 0
+          ? "恢复按页面/商品自身规格估算：" +
+            available.map((k) => specNames[k]).join("、")
+          : "清除自定义尺寸与毛重，恢复页面识别/估算值"
+      }
+      onClick={() => {
+        const nextItemEstimate =
+          available.length > 0 || patch.itemEstimate === false
+            ? autoEstimateEnabled(s)
+              ? undefined
+              : true
+            : patch.itemEstimate;
+        edit({
+          l: undefined,
+          w: undefined,
+          h: undefined,
+          kg: undefined,
+          approx: [],
+          itemEstimate: nextItemEstimate,
+        });
+      }}
+    >
+      恢复估算
     </button>
   );
   const stopEstimate = (
@@ -1125,22 +1152,17 @@ export function Worksheet({
           </div>
         )}
         {proof}
-        {((!hasFullDims && values.fba === undefined) || editingPack) && (
-          <div className="packHelp" onFocus={() => setEditingPack(true)}>
-            <div className="line">
-              <small>销售包装 · 手填后自动保存</small>
-              {values.l && values.w && values.h && (
-                <button onClick={() => setEditingPack(false)}>收起</button>
-              )}
-            </div>
-            <div className="grid trioDims">
-              {field("l")}
-              {field("w")}
-              {field("h")}
-            </div>
+        <div className="packHelp">
+          <div className="line">
+            <small>销售包装 · 可自定义尺寸重量</small>
+            {restorePack}
           </div>
-        )}
-        {itemEstimate && <div className="packHelp">{itemEstimate}</div>}
+          <div className="grid trioDims">
+            {field("l")}
+            {field("w")}
+            {field("h")}
+          </div>
+        </div>
         {!!values.approx.length && (
           <p className="alert">
             {estimatedFields}按商品自身规格估算，请复核。{stopEstimate}
@@ -1329,8 +1351,9 @@ export function Worksheet({
           {field("price")}
           {catPicker}
         </div>
-        <div className="spec">
+        <div className="spec line">
           <small>销售包装 · 尺寸与毛重</small>
+          {restorePack}
         </div>
         <div className="grid four">
           {field("l")}
@@ -1344,7 +1367,6 @@ export function Worksheet({
           </p>
         )}
         {partialNote && <p className="alert">{partialNote}</p>}
-        {itemEstimate}
         {deliveryInfo}
         {proof}
         {x?.notes.map((t) => (

@@ -25,7 +25,9 @@ export function Num({
         type="number"
         min="0"
         step="any"
-        value={draft ?? (value ?? "")}
+        value={
+          draft ?? (value === undefined ? "" : +value.toPrecision(12))
+        }
         placeholder={hint ?? "待填"}
         onWheel={(e) => e.currentTarget.blur()}
         onFocus={(e) => setDraft(e.currentTarget.value)}

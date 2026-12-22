@@ -355,6 +355,10 @@ footer {
 .spec {
   margin-top: 6px;
 }
+.spec.line button {
+  font-size: 11px;
+  padding: 2px 6px;
+}
 .spec + .four {
   margin-top: 2px;
 }
@@ -434,7 +438,8 @@ td:first-child {
 }
 .packHelp button {
   font-size: 11px;
-  margin-top: 5px;
+  padding: 2px 6px;
+  margin-top: 0;
 }
 details.classification {
   margin: 4px 0;

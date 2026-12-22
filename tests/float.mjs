@@ -221,6 +221,18 @@ assert.equal(find(".packHelp input").value, "");
 find(".packHelp button").click();
 await wait(40);
 assert.deepEqual(cards(), before);
+// Restoring estimates must keep L/W/H inputs visible and hide the restore button until customized again.
+assert.equal(root.querySelectorAll(".packHelp input").length, 3);
+assert.equal(find(".packHelp button"), null);
+assert.equal(find(".packHelp input").value, "12.8016");
+await change(find(".packHelp input"), 20);
+assert.equal(find(".packHelp button")?.textContent, "恢复估算");
+find(".packHelp button").click();
+await wait(40);
+assert.equal(find(".packHelp button"), null);
+assert.equal(root.querySelectorAll(".packHelp input").length, 3);
+assert.equal(find(".packHelp input").value, "12.8016");
+assert.deepEqual(cards(), before);
 find("[title=关闭浮窗]").click();
 await wait(25);
 assert(closed && !w.document.querySelector("[data-fpa-instance]"));
@@ -589,6 +601,87 @@ find("[title=关闭浮窗]").click();
 await wait(30);
 uk.close();
 
+// Partial dimensions (UK 2D + weight): prefill known L/W, do not compute volumetric weight until H is filled,
+// and show 恢复估算 only after customizing without collapsing dimensions on restore.
+const { window: ukPartial } = new JSDOM(
+  `<input id=ASIN value="B01J6RN7KW"><h1 id=productTitle>Silicone Spatula Set</h1>
+<div id=wayfinding-breadcrumbs_feature_div><a>Home &amp; Kitchen</a><a>Cooking &amp; Dining</a><a>Spatulas</a></div>
+<div id=corePrice_feature_div><span class="a-price apex-pricetopay-value"><span class=a-offscreen>£6.32</span></span></div>
+<table id=prodDetails><tr><th>Item Dimensions L x W</th><td>26L x 2W centimetres</td></tr><tr><th>Item Weight</th><td>161 g</td></tr></table>`,
+  {
+    url: "https://www.amazon.co.uk/dp/B01J6RN7KW?th=1",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  },
+);
+const ukPartialAttach = ukPartial.Element.prototype.attachShadow;
+ukPartial.Element.prototype.attachShadow = function (...args) {
+  return (root = ukPartialAttach.apply(this, args));
+};
+const ukPartialStore = {};
+ukPartial.chrome = {
+  runtime: {
+    id: "test",
+    sendMessage: async (m) => {
+      if (m.kind === "fx")
+        return {
+          base: "GBP",
+          quote: "CNY",
+          date: "2026-12-20",
+          rate: 8.6,
+          updated: Date.now(),
+        };
+      if (m.kind === "rates") return {};
+      if (m.kind === "change") return { ok: true };
+      return null;
+    },
+  },
+  storage: {
+    local: {
+      get: async (k) => {
+        if (typeof k === "string") return { [k]: ukPartialStore[k] };
+        const out = {};
+        for (const key of k) if (key in ukPartialStore) out[key] = ukPartialStore[key];
+        return out;
+      },
+      set: async (v) => Object.assign(ukPartialStore, v),
+    },
+  },
+};
+connect(ukPartial);
+ukPartial.eval(readFileSync("dist/floating.js", "utf8"));
+await wait(300);
+const [pL, pW, pH] = root.querySelectorAll(".packHelp input");
+assert.equal(pL.value, "26");
+assert.equal(pW.value, "2");
+assert.equal(pH.value, "");
+assert.equal(find(".packHelp button"), null);
+assert.match(find(".weightMeta").textContent, /缺尺寸（未算体积重）.*毛重 0\.161 kg.*头程暂按毛重估算/);
+assert.match(find(".dispatchToggle").textContent, /FBA £2\.75.*暂按毛重/);
+const [, pRail, pAir] = root.querySelectorAll(".trio input");
+assert.equal(pRail.placeholder, "¥4.03");
+assert.equal(pAir.placeholder, "¥7.73");
+// Manually fill height = 30 cm -> volumetric weight (26*2*30/6000 = 0.260 kg) kicks in immediately.
+await change(pH, 30);
+assert.equal(find(".packHelp button")?.textContent, "恢复估算");
+assert.equal(root.querySelectorAll(".packHelp input").length, 3);
+assert.match(find(".weightMeta").textContent, /体积重 0\.260 kg（\/6000）.*毛重 0\.161 kg.*头程按体积重计费/);
+assert.equal(pRail.placeholder, "¥6.50");
+assert.equal(pAir.placeholder, "¥12.48");
+// Restore estimate -> clears manual H, keeps L/W inputs open & prefilled, reverts to gross weight.
+find(".packHelp button").click();
+await wait(40);
+assert.equal(find(".packHelp button"), null);
+assert.equal(root.querySelectorAll(".packHelp input").length, 3);
+assert.equal(pL.value, "26");
+assert.equal(pW.value, "2");
+assert.equal(pH.value, "");
+assert.match(find(".weightMeta").textContent, /缺尺寸（未算体积重）.*头程暂按毛重估算/);
+assert.equal(pRail.placeholder, "¥4.03");
+find("[title=关闭浮窗]").click();
+await wait(30);
+ukPartial.close();
+
 console.log(
-  "FR preview + DE/UK floating bundle OK: currency mismatch guard, EUR/GBP fees, VAT, UK DSF, zero placement.",
+  "FR preview + DE/UK floating bundle OK: currency mismatch guard, EUR/GBP fees, VAT, UK DSF, zero placement, partial dims & non-collapsing pack inputs.",
 );

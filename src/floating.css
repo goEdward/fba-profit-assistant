@@ -131,6 +131,11 @@ summary {
 }
 .trioDims {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 2px;
+}
+.packHelp label {
+  font-size: 11px;
 }
 .quick input:not([type="checkbox"]),
 .quick select {

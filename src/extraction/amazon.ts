@@ -1,6 +1,6 @@
 // Serialized by chrome.scripting. Keep all helpers inside the function.
-export function extract(doc: Document = document) {
-  const url = new URL(doc.URL);
+export function extract(doc: Document = document, href?: string) {
+  const url = new URL(href || doc.URL);
   const suffix = url.hostname.match(
     /^(?:www\.|smile\.)?amazon\.(com|co\.uk|de|it|es|fr)$/,
   )?.[1];
@@ -45,8 +45,9 @@ export function extract(doc: Document = document) {
   };
   const boxes = new Set<string>(),
     swatches = new Set<string>();
+  const groups = new Map<Element, Set<string>>();
   for (const el of doc.querySelectorAll<HTMLInputElement>(
-    '#addToCart input[name="ASIN" i],#buybox input[name="ASIN" i],form[action*="add-to-cart"] input[name="ASIN" i],#buyNow input[name="ASIN" i]',
+    '#addToCart input[name="ASIN" i],#buybox input[name="ASIN" i],#buyNow input[name="ASIN" i],#desktop_buybox input[name="ASIN" i],#buybox_feature_div form[action*="add-to-cart"] input[name="ASIN" i],#qualifiedBuybox form[action*="add-to-cart"] input[name="ASIN" i]',
   )) {
     const value = id(el.value);
     if (value && !el.matches(":disabled") && !hidden(el.parentElement))
@@ -62,10 +63,19 @@ export function extract(doc: Document = document) {
     const value =
       id(card?.getAttribute("data-asin")) ||
       id(card?.getAttribute("data-defaultasin"));
-    if (value && !hidden(card)) swatches.add(value);
+    if (!value || hidden(card)) continue;
+    swatches.add(value);
+    const group =
+      card!.closest('[id^="variation_"],[id^="inline-twister-row-"],#twister') ||
+      card!;
+    let set = groups.get(group);
+    if (!set) {
+      set = new Set<string>();
+      groups.set(group, set);
+    }
+    set.add(value);
   }
-  const box = [...boxes][0],
-    selected = [...swatches][0];
+  const box = [...boxes][0];
   const fallback = Array.from(
     doc.querySelectorAll<HTMLInputElement>("#ASIN"),
   ).find(
@@ -73,10 +83,20 @@ export function extract(doc: Document = document) {
       !el.matches(":disabled") && !hidden(el.parentElement) && id(el.value),
   );
   const current = box || id(fallback?.value);
+  const selected =
+    current && swatches.has(current) ? current : [...swatches][0];
+  const sameGroupConflict = Array.from(groups.values()).some(
+    (set) => set.size > 1,
+  );
+  const multiDimAligned = groups.size > 1 && current === path;
   const conflict =
     boxes.size > 1 ||
-    swatches.size > 1 ||
-    !!(current && selected && current !== selected);
+    sameGroupConflict ||
+    (!!current &&
+      swatches.size > 0 &&
+      !swatches.has(current) &&
+      !multiDimAligned) ||
+    (!current && swatches.size > 1);
   const asin = current || selected || path;
   const source: Record<string, string> = {
     asin: box
@@ -493,7 +513,8 @@ export function extract(doc: Document = document) {
   return {
     conflict,
     hasTwister: !!q(twister),
-    confirmedSelection: !!box || !!(selected && current === selected),
+    confirmedSelection:
+      !!box || !!(current && (swatches.has(current) || multiDimAligned)),
     stamps: Object.fromEntries(
       Object.entries(fields).map(([key, node]) => [
         key,

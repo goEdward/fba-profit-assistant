@@ -312,12 +312,20 @@ await wait(40);
 assert.equal(data["item:US:B08XVVJ992"]?.date, undefined);
 assert(!find(".dateOverride"));
 assert.match(find(".dispatchBody").textContent, /美西销售日 .*自动/);
-// Click the new swatch before the buy box and details refresh.
+// Click unavailable swatch should not pause/lock calculation; clicking a real swatch pauses until refreshed.
 w.document.body.insertAdjacentHTML(
   "beforeend",
-  "<div id=twister><li class=swatchSelect data-asin=B000000009></li></div>",
+  "<div id=twister><li class=swatchUnavailable data-asin=B000OUTSTK></li><li class=swatchSelect data-asin=B000000009></li></div>",
 );
-w.document.querySelector("#twister li").click();
+w.document.querySelector("#twister .swatchUnavailable").click();
+await wait(60);
+assert(find(".cards,.trio"));
+// Invalid zero price must not leak internal 'approx' key in unsaved error message.
+await change(find(".quickrow input"), 0);
+assert.match(find("main").textContent, /未保存.*售价/);
+assert.doesNotMatch(find("main").textContent, /approx/);
+await change(find(".quickrow input"), "");
+w.document.querySelector("#twister .swatchSelect").click();
 await wait(60);
 assert.match(find("main").textContent, /暂停测算/);
 assert(!find(".cards,.trio"));
@@ -334,6 +342,35 @@ assert.equal(find(".quickrow input").value, "28.99");
 await change(grams(), 100);
 assert.equal(data["item:US:B000000009"].kg, 0.1);
 assert.equal(data["item:US:B08XVVJ992"]?.kg, undefined);
+// Brief conflict pause and settle on same ASIN preserves expanded Worksheet state.
+await clickText("包装、费用与明细 ›");
+assert(find(".grid.four input"));
+w.document
+  .querySelector("#twister")
+  .insertAdjacentHTML(
+    "beforeend",
+    "<li id=tmpConflict class=swatchSelect data-asin=B000000099></li>",
+  );
+await wait(760);
+assert(!find(".cards,.trio"));
+w.document.querySelector("#tmpConflict").remove();
+await wait(1440);
+assert(find(".grid.four input"));
+// Switching to another child with stale DOM specs triggers same-origin HTML refetch and immediately recalculates.
+w.fetch = async (url) => ({
+  ok: true,
+  url: String(url),
+  text: async () =>
+    `<html><body><form id="addToCart"><input type="hidden" name="ASIN" value="B000000010"></form><span id="price_inside_buybox">$24.99</span><div id="detailBullets_feature_div"><li>Package Dimensions : 10 x 8 x 2 inches; 12 ounces</li></div></body></html>`,
+});
+w.document.querySelector("#twister .swatchSelect").setAttribute("data-asin", "B000000010");
+w.document.querySelector("#ASIN").value = "B000000010";
+w.history.replaceState({}, "", "/dp/B000000010?th=1&psc=1");
+await wait(1600);
+assert.match(find(".miniProduct").textContent, /B000000010/);
+assert.equal(grams().placeholder, "340.194");
+assert.equal(find(".quickrow input").value, "24.99");
+assert.doesNotMatch(find("main").textContent, /变体切换后部分字段未刷新/);
 find("[title=关闭浮窗]").click();
 await wait(35);
 w.close();

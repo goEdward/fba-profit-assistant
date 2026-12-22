@@ -1,7 +1,7 @@
 import { it, expect } from "vitest";
 import { JSDOM } from "jsdom";
 import { extract } from "../src/extraction/amazon";
-import { guardVariant, variantTracker } from "../src/sidepanel/useProduct";
+import { guardVariant, variantTracker, mergeRefreshedVariant } from "../src/sidepanel/useProduct";
 import { quote } from "../src/calculations/profit";
 import { builtin } from "../src/rates";
 import { productKey, base, defaults } from "../src/storage/model";
@@ -349,4 +349,68 @@ it("排除隐藏包装行和列表", () => {
       bullet("Package Weight", "450 grams"),
   );
   expect(extract(d)?.specs.kg).toBe(0.45);
+});
+it("多维变体和页面附加加购表单不误报变体冲突，但仍捕获真实切换滞后", () => {
+  const d = doc(
+    `<form id=addToCart><input type=hidden name=ASIN value=B000BLACKL></form>
+     <div id=fbt><form action="/gp/product/handle-buy-box/add-to-cart"><input type=hidden name=ASIN value=B000ACCESS></form></div>
+     <div id=twister>
+       <div id=variation_color_name><li class=swatchSelect data-defaultasin=B000BLACKS></li></div>
+       <div id=variation_size_name><li class=swatchSelect data-asin=B000BLACKL></li></div>
+     </div>
+     <span id=newBuyBoxPrice>$29.99</span>`,
+    "https://www.amazon.com/dp/B000BLACKL",
+  );
+  const ok = extract(d)!;
+  expect(ok.conflict).toBe(false);
+  expect(ok.asin).toBe("B000BLACKL");
+  expect(ok.confirmedSelection).toBe(true);
+  // 双维都切换后的组合子体：URL 与购买框已一致，各维度仍保留初始代表 ASIN
+  const comboDoc = doc(
+    `<form id=addToCart><input type=hidden name=ASIN value=B000COMBO1></form>
+     <div id=twister>
+       <div id=inline-twister-row-color_name><li class=swatchSelect data-asin=B000BLACKS></li></div>
+       <div id=inline-twister-row-size_name><li class=swatchSelect data-asin=B000SIZESM></li></div>
+     </div>
+     <span id=newBuyBoxPrice>$28.99</span>`,
+    "https://www.amazon.com/dp/B000COMBO1?th=1&psc=1",
+  );
+  const combo = extract(comboDoc)!;
+  expect(combo.conflict).toBe(false);
+  expect(combo.asin).toBe("B000COMBO1");
+  expect(combo.confirmedSelection).toBe(true);
+  d.querySelector<HTMLInputElement>("#addToCart input")!.value = "B000OLDOLD";
+  expect(extract(d)!.conflict).toBe(true);
+});
+it("支持通过 DOMParser/显式 URL 解析子体 HTML 并合并未刷新的变体规格", () => {
+  const first = doc(
+    `<input id=ASIN value=B000000001><span id=newBuyBoxPrice>$28.99</span>${bullet("Package Dimensions", "11.34 x 10.12 x 3.54 inches; 1.48 pounds")}`,
+    "https://www.amazon.com/dp/B000000001",
+  );
+  const old = extract(first)!;
+  first.querySelector<HTMLInputElement>("#ASIN")!.value = "B000000002";
+  const guarded = guardVariant(extract(first)!, old);
+  expect(guarded.specs.kg).toBeUndefined();
+  expect(guarded.notes.some((n) => n.startsWith("变体切换"))).toBe(true);
+
+  const parsed = new JSDOM(
+    `<form id=addToCart><input type=hidden name=ASIN value=B000000002></form>
+     <span id=newBuyBoxPrice>$26.99</span>
+     ${bullet("Package Dimensions", "9 x 6 x 1 inches; 1 lb 8 oz")}`,
+  ).window.document;
+  const fetched = extract(parsed, "https://www.amazon.com/dp/B000000002?th=1&psc=1")!;
+  expect(fetched.asin).toBe("B000000002");
+  expect(fetched.price).toBe(26.99);
+  expect(fetched.specs.kg).toBeCloseTo(0.680389, 5);
+
+  const merged = mergeRefreshedVariant(guarded, fetched);
+  expect(merged.price).toBe(26.99);
+  expect(merged.specs.kg).toBeCloseTo(0.680389, 5);
+  expect(merged.notes.some((n) => n.startsWith("变体切换"))).toBe(false);
+
+  // ASIN 不匹配时拒绝合并
+  const wrong = extract(
+    doc(`<form id=addToCart><input type=hidden name=ASIN value=B000000003></form>`, "https://www.amazon.com/dp/B000000003"),
+  )!;
+  expect(mergeRefreshedVariant(guarded, wrong).specs.kg).toBeUndefined();
 });

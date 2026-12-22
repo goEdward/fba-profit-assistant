@@ -65,12 +65,14 @@ type K = keyof typeof labels;
 export function Worksheet({
   product: x,
   floating = false,
+  paused = false,
   s,
   fx,
   settings,
 }: {
   product: Listing | null;
   floating?: boolean;
+  paused?: boolean;
   s: Settings;
   fx?: number;
   settings: () => void;
@@ -182,6 +184,7 @@ export function Worksheet({
       <button onClick={() => edit({})}>重试保存</button>
     </p>
   );
+  if (paused) return null;
   if (!ready) return <p>读取本地修正…</p>;
   if (x && x.market !== "US") {
     const spec = x.specs;
@@ -415,9 +418,12 @@ export function Worksheet({
       label={labels[k]}
       source={src(k)}
       value={values[k]}
-      set={(n) =>
-        edit({ [k]: n, approx: (patch.approx ?? []).filter((a) => a !== k) })
-      }
+      set={(n) => {
+        const delta: Partial<Input> = { [k]: n };
+        if (patch.approx?.includes(k))
+          delta.approx = patch.approx.filter((a) => a !== k);
+        edit(delta);
+      }}
       hint={hint}
     />
   );
@@ -698,11 +704,14 @@ export function Worksheet({
       </div>
     </details>
   );
-  const changeGrams = (n?: number) =>
-    edit({
+  const changeGrams = (n?: number) => {
+    const delta: Partial<Input> = {
       kg: n === undefined ? undefined : n / 1000,
-      approx: (patch.approx ?? []).filter((a) => a !== "kg"),
-    });
+    };
+    if (patch.approx?.includes("kg"))
+      delta.approx = patch.approx.filter((a) => a !== "kg");
+    edit(delta);
+  };
   const gramField = (
     <label title="单件销售包装毛重，单位克。清空恢复自动值。">
       毛重 g<small className="source">{src("kg") || "待填"}</small>

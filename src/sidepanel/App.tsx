@@ -1,7 +1,7 @@
 import { commit, watch } from "../storage/changes";
 import { applyRates } from "../storage/personal";
 import { useState, useEffect, useRef } from "react";
-import { useProduct } from "./useProduct";
+import { useProduct, type Listing } from "./useProduct";
 import { Preferences } from "./Settings";
 import { Worksheet } from "./Worksheet";
 import {
@@ -20,9 +20,21 @@ export function App({ onClose }: { onClose?: () => void }) {
   const [mini, minimize] = useState(false);
   const floating = !!onClose;
   const { product: x, confirmation } = useProduct(floating);
-  const preview = !!x && x.market !== "US";
+  const [lastProduct, setLastProduct] = useState<Listing | null | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    if (x !== undefined) setLastProduct(x);
+  }, [x]);
+  const activeProduct = x !== undefined ? x : lastProduct;
+  const preview = !!activeProduct && activeProduct.market !== "US";
   const panel = useRef<HTMLElement>(null);
   const [s, update] = useState<Settings>(defaults);
+  const committedCommon = useRef<Settings>(defaults());
+  const committedParcels = useRef<{ key: string; rows: Parcel[] }>({
+    key: "",
+    rows: [],
+  });
   const [cache, save] = useState<FX>(),
     [status, note] = useState(""),
     [error, warn] = useState("");
@@ -63,8 +75,13 @@ export function App({ onClose }: { onClose?: () => void }) {
               : null;
           const next = applyRates(parsed.data, local);
           if (next !== parsed.data && local) {
-            update((await commit({ type: "init", rates: local })) ?? next);
-          } else update(next);
+            const saved = (await commit({ type: "init", rates: local })) ?? next;
+            committedCommon.current = saved;
+            update(saved);
+          } else {
+            committedCommon.current = next;
+            update(next);
+          }
         } else warn("配置格式异常，暂用默认值");
         const old = data.fx as FX | undefined;
         save(old);
@@ -72,7 +89,7 @@ export function App({ onClose }: { onClose?: () => void }) {
       })
       .catch(() => warn("无法读取本地配置"));
   }, []);
-  const sku = x?.market === "US" ? x.asin : "";
+  const sku = activeProduct?.market === "US" ? activeProduct.asin : "";
   const parcelKey = "parcels:US:" + sku;
   const [damaged, setDamaged] = useState("");
   const [local, setLocal] = useState<{ key: string; rows: Parcel[] }>({
@@ -82,6 +99,7 @@ export function App({ onClose }: { onClose?: () => void }) {
   useEffect(() => {
     let active = true;
     if (!sku) {
+      committedParcels.current = { key: parcelKey, rows: [] };
       setLocal({ key: parcelKey, rows: [] });
       return;
     }
@@ -91,11 +109,14 @@ export function App({ onClose }: { onClose?: () => void }) {
         if (!active) return;
         const list = parcelSchema.array().safeParse(data[parcelKey] ?? []);
         setDamaged(list.success ? "" : parcelKey);
-        setLocal({ key: parcelKey, rows: list.data ?? [] });
+        const rows = list.data ?? [];
+        committedParcels.current = { key: parcelKey, rows };
+        setLocal({ key: parcelKey, rows });
       })
       .catch(() => {
         if (active) {
           warn("读取装箱信息失败");
+          committedParcels.current = { key: parcelKey, rows: [] };
           setLocal({ key: parcelKey, rows: [] });
         }
       });
@@ -108,8 +129,10 @@ export function App({ onClose }: { onClose?: () => void }) {
     () =>
       watch(key, (raw) => {
         const p = settingsSchema.safeParse(raw ?? defaults());
-        if (p.success) update(p.data);
-        else warn("配置格式异常");
+        if (p.success) {
+          committedCommon.current = p.data;
+          update(p.data);
+        } else warn("配置格式异常");
       }),
     [key],
   );
@@ -117,7 +140,10 @@ export function App({ onClose }: { onClose?: () => void }) {
     if (!sku) return;
     return watch(parcelKey, (raw) => {
       const p = parcelSchema.array().safeParse(raw ?? []);
-      if (p.success) setLocal({ key: parcelKey, rows: p.data });
+      if (p.success) {
+        committedParcels.current = { key: parcelKey, rows: p.data };
+        setLocal({ key: parcelKey, rows: p.data });
+      }
       setDamaged(p.success ? "" : parcelKey);
     });
   }, [parcelKey]);
@@ -130,23 +156,39 @@ export function App({ onClose }: { onClose?: () => void }) {
       warn("尚未保存 · 请检查 " + checked.error.issues[0].path.join(" / "));
       return;
     }
+    const baseline = mergeSettings(
+      committedCommon.current,
+      committedParcels.current.key === parcelKey
+        ? committedParcels.current.rows
+        : [],
+    );
+    const parcelChanged =
+      JSON.stringify(splitSettings(baseline).parcels) !==
+      JSON.stringify(parcels);
     if (s.fx && !v.fx) load(cache);
     warn("");
+    const targetParcelKey = parcelKey;
     void commit(
       {
         type: "settings",
-        before: scoped,
+        before: baseline,
         after: checked.data,
         sku,
       },
-      JSON.stringify(splitSettings(scoped).parcels) !== JSON.stringify(parcels)
-        ? x?.verify
-        : undefined,
-    ).catch(() => warn("保存失败，请核对当前变体、配置和空间"));
+      parcelChanged ? (x?.verify ?? (async () => false)) : undefined,
+    )
+      .then(() => {
+        committedCommon.current = common;
+        if (committedParcels.current.key === targetParcelKey) {
+          committedParcels.current = { key: targetParcelKey, rows: parcels };
+        }
+      })
+      .catch(() => warn("保存失败，请核对当前变体、配置和空间"));
   };
   async function importCommon(v: Settings) {
     const { common } = splitSettings(v);
     await commit({ type: "import", common });
+    committedCommon.current = common;
     update(common);
     if (s.fx && !v.fx) load(cache);
     warn("");
@@ -266,13 +308,17 @@ export function App({ onClose }: { onClose?: () => void }) {
           )}
         </p>
       )}
-      {x !== undefined && ready && local.key === parcelKey && (
+      {activeProduct !== undefined && ready && local.key === parcelKey && (
         <>
           <div hidden={show}>
             <Worksheet
-              key={x?.market + (x?.asin ?? "manual")}
+              key={
+                (activeProduct?.market ?? "") +
+                (activeProduct?.asin ?? "manual")
+              }
               floating={floating}
-              product={x}
+              paused={x === undefined}
+              product={activeProduct}
               s={scoped}
               fx={fx}
               settings={() => {

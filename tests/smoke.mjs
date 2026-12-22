@@ -146,6 +146,22 @@ click("设置");
 await wait(40);
 await input("计费方式", "fixed");
 await input("¥ / 件", 8);
+// Invalid intermediate edit must not lose subsequent valid edits when fixed.
+const firstTarget = [...doc.querySelectorAll("label")]
+  .find((n) => n.textContent.startsWith("目标利润率"))
+  .querySelector("input");
+const firstName = [...doc.querySelectorAll("label")]
+  .find((n) => n.textContent.startsWith("名称"))
+  .querySelector("input");
+const origName = firstName.value;
+const origTarget = firstTarget.value;
+await input("目标利润率", 100);
+assert.match(doc.body.textContent, /尚未保存/);
+await input("名称", "美森快船测试");
+await input("目标利润率", origTarget);
+assert.equal(data["config:US"].routes[0].name, "美森快船测试");
+await input("名称", origName);
+assert.equal(data["config:US"].routes[0].name, origName);
 const modes = [...doc.querySelectorAll("label")].filter((n) =>
   n.textContent.startsWith("计费方式"),
 );

@@ -12,6 +12,7 @@ export function Num({
   hint?: string;
   source?: string;
 }) {
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <label title={source}>
       {label}
@@ -20,12 +21,17 @@ export function Num({
         type="number"
         min="0"
         step="any"
-        value={value ?? ""}
+        value={draft ?? (value ?? "")}
         placeholder={hint ?? "待填"}
         onWheel={(e) => e.currentTarget.blur()}
-        onChange={(e) =>
-          set(e.target.value === "" ? undefined : e.target.valueAsNumber)
-        }
+        onFocus={(e) => setDraft(e.currentTarget.value)}
+        onBlur={() => setDraft(null)}
+        onChange={(e) => {
+          const root = e.currentTarget.getRootNode() as Document | ShadowRoot;
+          if (root.activeElement === e.currentTarget)
+            setDraft(e.currentTarget.value);
+          set(e.currentTarget.value === "" ? undefined : e.currentTarget.valueAsNumber);
+        }}
       />
     </label>
   );

@@ -79,6 +79,64 @@ export function guardVariant(next: Product, old: Product) {
     );
   return value;
 }
+export function mergeRefreshedVariant(guarded: Product, fetched: Product) {
+  if (
+    fetched.conflict ||
+    fetched.asin !== guarded.asin ||
+    fetched.market !== guarded.market
+  )
+    return guarded;
+  const value: Product = {
+    ...guarded,
+    specs: { ...guarded.specs },
+    source: { ...guarded.source },
+    notes: guarded.notes.filter((note) => !note.startsWith("变体切换")),
+  };
+  if (value.price === undefined && fetched.price !== undefined) {
+    value.price = fetched.price;
+    if (fetched.source.price) value.source.price = fetched.source.price;
+  }
+  if (!value.displayPrice && fetched.displayPrice) {
+    value.displayPrice = fetched.displayPrice;
+    if (fetched.source.displayPrice)
+      value.source.displayPrice = fetched.source.displayPrice;
+  }
+  for (const group of [
+    ["l", "w", "h"],
+    ["kg"],
+    ["iteml", "itemw", "itemh"],
+    ["itemKg"],
+  ] as const) {
+    if (
+      group.every((k) => value.specs[k] === undefined) &&
+      group.some((k) => fetched.specs[k] !== undefined)
+    ) {
+      for (const k of group) {
+        if (fetched.specs[k] !== undefined) {
+          value.specs[k] = fetched.specs[k];
+          if (fetched.source[k]) value.source[k] = fetched.source[k];
+        }
+      }
+    }
+  }
+  if (!value.bsr?.length && fetched.bsr?.length) {
+    value.bsr = [...fetched.bsr];
+    if (fetched.source.bsr) value.source.bsr = fetched.source.bsr;
+  }
+  for (const k of [
+    "title",
+    "image",
+    "variant",
+    "fulfillment",
+    "category",
+  ] as const) {
+    if (!value[k] && fetched[k]) {
+      value[k] = fetched[k];
+      if (fetched.source[k]) value.source[k] = fetched.source[k];
+    }
+  }
+  return value;
+}
 function signature(p: Product) {
   return JSON.stringify([
     p.market,
@@ -198,7 +256,94 @@ export function useProduct(inPage = false) {
       retry: ReturnType<typeof setTimeout> | undefined,
       doc = "",
       tabId = -1,
-      expected = "";
+      tabUrl = "",
+      expected = "",
+      expectedUntil = 0;
+    const refetched = new Map<string, Product | null | "pending">();
+    const parseFetchedHtml = (html: string, href: string) => {
+      if (!html || typeof DOMParser !== "function") return null;
+      try {
+        const parsed = new DOMParser().parseFromString(html, "text/html");
+        return extract(parsed, href);
+      } catch {
+        return null;
+      }
+    };
+    const fetchChildVariant = async (
+      childUrl: string,
+      targetTabId: number,
+      targetAsin: string,
+      targetMarket: string,
+    ): Promise<Product | null> => {
+      try {
+        let html = "",
+          finalUrl = childUrl;
+        if (inPage) {
+          if (typeof fetch !== "function") return null;
+          const controller =
+            typeof AbortController === "function"
+              ? new AbortController()
+              : undefined;
+          const timeout = controller
+            ? setTimeout(() => controller.abort(), 6000)
+            : undefined;
+          try {
+            const res = await fetch(childUrl, {
+              credentials: "same-origin",
+              cache: "no-store",
+              signal: controller?.signal,
+            });
+            if (!res?.ok || typeof res.text !== "function") return null;
+            html = await res.text();
+            finalUrl = res.url || childUrl;
+          } finally {
+            if (timeout !== undefined) clearTimeout(timeout);
+          }
+        } else {
+          if (targetTabId < 0) return null;
+          const [found] = await chrome.scripting.executeScript({
+            target: { tabId: targetTabId },
+            args: [childUrl],
+            func: async (url: string) => {
+              const controller =
+                typeof AbortController === "function"
+                  ? new AbortController()
+                  : undefined;
+              const timeout = controller
+                ? setTimeout(() => controller.abort(), 6000)
+                : undefined;
+              try {
+                const res = await fetch(url, {
+                  credentials: "same-origin",
+                  cache: "no-store",
+                  signal: controller?.signal,
+                });
+                if (!res?.ok || typeof res.text !== "function") return null;
+                return { url: res.url || url, html: await res.text() };
+              } catch {
+                return null;
+              } finally {
+                if (timeout !== undefined) clearTimeout(timeout);
+              }
+            },
+          });
+          if (!found?.result?.html) return null;
+          html = found.result.html;
+          finalUrl = found.result.url || childUrl;
+        }
+        const fresh = parseFetchedHtml(html, finalUrl);
+        if (
+          !fresh ||
+          fresh.conflict ||
+          fresh.asin !== targetAsin ||
+          fresh.market !== targetMarket
+        )
+          return null;
+        return fresh;
+      } catch {
+        return null;
+      }
+    };
     const reset = () => {
       epoch++;
       offer(undefined);
@@ -230,6 +375,7 @@ export function useProduct(inPage = false) {
           )
             throw Error();
           tabId = tab.id;
+          tabUrl = tab.url!;
           const [found] = await chrome.scripting.executeScript({
             target: { tabId },
             func: extract,
@@ -241,20 +387,76 @@ export function useProduct(inPage = false) {
             track = variantTracker((p) => {
               uncertain = p;
             });
+            refetched.clear();
             doc = found.documentId;
           }
         }
         if (!next) throw Error();
+        if (expected && Date.now() > expectedUntil) {
+          expected = "";
+          expectedUntil = 0;
+        }
         if (expected && next.asin !== expected) {
           set(undefined);
           return;
         }
-        if (!next.conflict) expected = "";
+        if (!next.conflict) {
+          expected = "";
+          expectedUntil = 0;
+        }
         uncertain = undefined;
-        const value = track(next, Date.now(), acceptedFrame);
+        let value = track(next, Date.now(), acceptedFrame);
         const frame = signature(next),
           sourceTab = tabId,
           sourceDoc = doc;
+        if (
+          value &&
+          value.notes.some((note) => note.startsWith("变体切换后部分字段未刷新"))
+        ) {
+          const cacheKey = `${sourceDoc}:${value.market}:${value.asin}`;
+          const cached = refetched.get(cacheKey);
+          if (cached && cached !== "pending") {
+            value = mergeRefreshedVariant(value, cached);
+          } else if (cached === "pending") {
+            value = {
+              ...value,
+              notes: value.notes.map((note) =>
+                note.startsWith("变体切换后部分字段未刷新")
+                  ? "正在后台获取新变体完整规格…"
+                  : note,
+              ),
+            };
+          } else if (cached === undefined) {
+            const origin = inPage
+              ? window.location.origin
+              : tabUrl
+                ? new URL(tabUrl).origin
+                : "";
+            if (origin) {
+              const childUrl = `${origin}/dp/${value.asin}?th=1&psc=1`;
+              const targetAsin = value.asin;
+              const targetMarket = value.market;
+              refetched.set(cacheKey, "pending");
+              value = {
+                ...value,
+                notes: value.notes.map((note) =>
+                  note.startsWith("变体切换后部分字段未刷新")
+                    ? "正在后台获取新变体完整规格…"
+                    : note,
+                ),
+              };
+              void fetchChildVariant(
+                childUrl,
+                sourceTab,
+                targetAsin,
+                targetMarket,
+              ).then((fresh) => {
+                refetched.set(cacheKey, fresh);
+                if (!disposed && token === epoch) void poll(acceptedFrame);
+              });
+            }
+          }
+        }
         // A manual confirmation is good for this frame, tab and document only.
         offer(
           uncertain
@@ -339,9 +541,27 @@ export function useProduct(inPage = false) {
           '#twister,[id^="inline-twister"],[id^="variation_"]',
         )
       ) {
+        if (
+          event.target.closest(
+            '.swatchUnavailable,[aria-disabled="true"],:disabled',
+          )
+        )
+          return;
+        const control = event.target.closest(
+          'li[data-asin],li[data-defaultasin],.a-button,input,button,select,option,[role="radio"],[role="option"]',
+        );
+        if (!control) return;
+        const multiDim =
+          document.querySelectorAll(
+            '[id^="inline-twister-row-"],[id^="variation_"]',
+          ).length > 1;
         const card = event.target.closest<HTMLElement>("[data-asin]");
         const id = card?.dataset.asin;
-        expected = id && /^[a-z0-9]{10}$/i.test(id) ? id.toUpperCase() : "";
+        expected =
+          !multiDim && id && /^[a-z0-9]{10}$/i.test(id)
+            ? id.toUpperCase()
+            : "";
+        expectedUntil = expected ? Date.now() + 4000 : 0;
         reset();
         clearTimeout(retry);
         retry = setTimeout(() => {
@@ -350,16 +570,26 @@ export function useProduct(inPage = false) {
         }, 320);
       }
     };
-    if (inPage) document.addEventListener("click", selecting, true);
+    const onVisible = () => {
+      if (!document.hidden) void poll();
+    };
+    if (inPage) {
+      document.addEventListener("click", selecting, true);
+      document.addEventListener("visibilitychange", onVisible);
+    }
     if (!inPage) chrome.tabs.onActivated.addListener(active);
     if (!inPage) chrome.tabs.onUpdated.addListener(changed);
     void poll();
-    const timer = setInterval(poll, inPage ? 700 : 1200);
+    const timer = setInterval(() => {
+      if (inPage && document.hidden) return;
+      void poll();
+    }, inPage ? 700 : 1200);
     return () => {
       disposed = true;
       clearInterval(timer);
       clearTimeout(retry);
       document.removeEventListener("click", selecting, true);
+      document.removeEventListener("visibilitychange", onVisible);
       if (!inPage) chrome.tabs.onActivated.removeListener(active);
       if (!inPage) chrome.tabs.onUpdated.removeListener(changed);
     };

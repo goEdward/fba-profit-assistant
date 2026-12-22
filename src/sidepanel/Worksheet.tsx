@@ -395,7 +395,14 @@ export function Worksheet({
     const cost =
       typeof override === "number" && override >= 0
         ? {
-            v: { cost: override, basis: "手填含附加", by: undefined },
+            v: {
+              cost: override,
+              basis: "手填含附加",
+              by: undefined,
+              actualKg: automatic.v?.actualKg,
+              dimKg: automatic.v?.dimKg,
+              divisor: c.divisor,
+            },
             error: undefined,
           }
         : automatic;
@@ -502,6 +509,14 @@ export function Worksheet({
                   {a.f.by ? " · " + a.f.by : ""}
                 </small>
               )}
+              {a.override === undefined &&
+                a.f.dimKg !== undefined &&
+                a.f.actualKg !== undefined && (
+                  <small>
+                    毛重 {a.f.actualKg.toFixed(3)} / 体积重{" "}
+                    {a.f.dimKg.toFixed(3)} kg
+                  </small>
+                )}
             </>
           );
         },
@@ -728,7 +743,15 @@ export function Worksheet({
           ? row.c.name +
             " · " +
             row.automatic.basis +
-            (row.automatic.by ? "（" + row.automatic.by + "）" : "") +
+            (row.automatic.by ? "（按" + row.automatic.by + "）" : "") +
+            (row.automatic.dimKg !== undefined &&
+            row.automatic.actualKg !== undefined
+              ? " [毛重 " +
+                row.automatic.actualKg.toFixed(3) +
+                " / 体积重 " +
+                row.automatic.dimKg.toFixed(3) +
+                " kg]"
+              : "") +
             " × " +
             rate +
             " = " +
@@ -772,6 +795,82 @@ export function Worksheet({
       {unitInput(air, "空运 ¥/件")}
     </div>
   );
+  const weightSummary = (() => {
+    const pair = [
+      { label: seaLabel, row: sea },
+      { label: "空运", row: air },
+    ].filter((item): item is { label: string; row: NonNullable<typeof sea> } =>
+      Boolean(item.row),
+    );
+    const hasDims = !!(
+      values.l &&
+      values.w &&
+      values.h &&
+      Math.min(values.l, values.w, values.h) > 0
+    );
+    const sharedDivisor =
+      pair.length > 0 &&
+      pair.every(
+        (x) =>
+          !x.row.c.carton &&
+          x.row.c.method !== "fixed" &&
+          x.row.c.method !== "cube" &&
+          x.row.c.divisor === pair[0].row.c.divisor,
+      )
+        ? pair[0].row.c.divisor
+        : undefined;
+    if (sharedDivisor && hasDims) {
+      const dimKg = (values.l! * values.w! * values.h!) / sharedDivisor;
+      const actualKg = values.kg;
+      const activeRows = pair.filter((x) => x.row.override === undefined);
+      const bases = [
+        ...new Set(activeRows.map((x) => x.row.f?.by).filter(Boolean)),
+      ];
+      return (
+        <p className="weightMeta">
+          <span>
+            体积重 <b>{dimKg.toFixed(3)} kg</b>（/{sharedDivisor}）
+            {actualKg ? ` · 毛重 ${actualKg.toFixed(3)} kg` : " · 毛重待填"}
+          </span>
+          {activeRows.length === pair.length && bases.length === 1 ? (
+            <b>头程按{bases[0]}计费</b>
+          ) : activeRows.length === 0 ? (
+            <b>头程已手填</b>
+          ) : (
+            <b>
+              {pair
+                .map((x) =>
+                  x.row.override !== undefined
+                    ? `${x.label}手填`
+                    : x.row.f?.by
+                      ? `${x.label}按${x.row.f.by}`
+                      : "",
+                )
+                .filter(Boolean)
+                .join(" · ")}
+            </b>
+          )}
+        </p>
+      );
+    }
+    const items = pair
+      .map((x) => {
+        if (x.row.override !== undefined) return `${x.label}手填`;
+        const f = x.row.f;
+        if (!f?.by) return "";
+        if (f.dimKg !== undefined)
+          return `${x.label}体积重 ${f.dimKg.toFixed(3)} kg → 按${f.by}`;
+        return `${x.label}按${f.by}`;
+      })
+      .filter(Boolean);
+    if (!items.length) return null;
+    return (
+      <p className="weightMeta">
+        <span>头程计费</span>
+        <b>{items.join(" · ")}</b>
+      </p>
+    );
+  })();
   const catPicker = (
     <label>
       收费类目{" "}
@@ -1026,6 +1125,7 @@ export function Worksheet({
           <p className="neg">负数表示免费采购也达不到目标。</p>
         )}
         {quickInputs}
+        {weightSummary}
         {values.buy !== undefined && (
           <div className="profits">
             {[sea, air].map((a, i) => (
@@ -1256,6 +1356,7 @@ export function Worksheet({
       )}
       <section>
         {quickInputs}
+        {weightSummary}
         <div className="grid">
           {meta.hasPlacement
             ? field(

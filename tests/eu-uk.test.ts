@@ -11,6 +11,7 @@ import {
   storage,
   weightBand,
 } from "../src/calculations/fees";
+import { freight } from "../src/calculations/freight";
 import { quote } from "../src/calculations/profit";
 import { base, defaults, settingsKey, type Input } from "../src/storage/model";
 import { fxKey } from "../src/storage/fx";
@@ -504,5 +505,31 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
       ["英国卡航", 26, 6000],
       ["英国空运", 49, 6000],
     ]);
+  });
+
+  it("reports volumetric vs gross weight and winning billing basis for freight and FBA", () => {
+    const ukDef = defaults("UK");
+    // Volume-heavy item: 19×19×8 cm, 10 g -> freight dimKg 0.4813 (/6000), FBA dimKg 0.5776 (/5000)
+    const volPack = { l: 19, w: 19, h: 8, kg: 0.01 };
+    const volFreight = freight(ukDef.routes[0], volPack);
+    expect(volFreight.by).toBe("体积重");
+    expect(volFreight.dimKg).toBeCloseTo((19 * 19 * 8) / 6000, 5);
+    expect(volFreight.actualKg).toBeCloseTo(0.01, 5);
+    const volFba = delivery(ukItem({ ...volPack, price: 37.49 }), ukRates);
+    expect(volFba.chargeBy).toBe("体积重");
+    expect(volFba.dimKg).toBeCloseTo((19 * 19 * 8) / 5000, 5);
+    expect(volFba.unitKg).toBeCloseTo(0.01, 5);
+
+    // Dense item: 11×11×11 cm, 990 g -> freight dimKg 0.2218 (/6000), FBA dimKg 0.2662 (/5000) -> gross weight wins
+    const deDef = defaults("DE");
+    const densePack = { l: 11, w: 11, h: 11, kg: 0.99 };
+    const denseFreight = freight(deDef.routes[0], densePack);
+    expect(denseFreight.by).toBe("毛重");
+    expect(denseFreight.dimKg).toBeCloseTo((11 * 11 * 11) / 6000, 5);
+    expect(denseFreight.actualKg).toBeCloseTo(0.99, 5);
+    const denseFba = delivery(deItem({ ...densePack, price: 25 }), deRates);
+    expect(denseFba.chargeBy).toBe("毛重");
+    expect(denseFba.dimKg).toBeCloseTo((11 * 11 * 11) / 5000, 5);
+    expect(denseFba.unitKg).toBeCloseTo(0.99, 5);
   });
 });

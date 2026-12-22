@@ -118,7 +118,8 @@ export function DeliveryInfo({
           {!manual && p.type !== "auto" ? " · 指定" : ""}
         </span>
         <span>
-          {d?.name} {open ? "▴" : "▾"}
+          {d?.name}
+          {d?.chargeBy ? " · " + d.chargeBy : ""} {open ? "▴" : "▾"}
         </span>
       </button>
       <SeasonList rows={seasons} manual={manual} compact market={market} />
@@ -231,7 +232,7 @@ export function DeliveryInfo({
                 <p>
                   {d.unit === "g" ? (
                     <>
-                      {d.name} · 计费重{" "}
+                      {d.name} · 按{d.chargeBy ?? "毛重"}计费 · 计费重{" "}
                       {(d.g ?? 0) >= 1000
                         ? +((d.g ?? 0) / 1000).toFixed(3) + " kg"
                         : Math.round(d.g ?? 0) + " g"}
@@ -239,12 +240,35 @@ export function DeliveryInfo({
                         (d.cepApplied
                           ? " · 已享 CEP −€0.26"
                           : " · DE 单仓")}
+                      {d.unitKg !== undefined && d.dimKg !== undefined && (
+                        <>
+                          <br />
+                          毛重{" "}
+                          {d.unitKg >= 1
+                            ? +d.unitKg.toFixed(3) + " kg"
+                            : Math.round(d.unitKg * 1000) + " g"}{" "}
+                          · 体积重{" "}
+                          {d.dimKg >= 1
+                            ? +d.dimKg.toFixed(3) + " kg"
+                            : Math.round(d.dimKg * 1000) + " g"}
+                          （/{d.divisor ?? 5000}）
+                        </>
+                      )}
                     </>
                   ) : (
                     <>
-                      {d.name} ·{" "}
-                      {d.row >= 0 && d.row < 8 ? "实重" : "实重与体积重取大"}{" "}
+                      {d.name} · 按{d.chargeBy ?? "毛重"}计费 ·{" "}
                       {+(d.lb * 16).toFixed(4)} oz（{+d.lb.toFixed(5)} lb）
+                      {d.unitLb !== undefined && d.dimLb !== undefined && (
+                        <>
+                          <br />
+                          毛重 {+d.unitLb.toFixed(3)} lb（
+                          {Math.round((d.unitKg ?? 0) * 1000)} g）· 体积重{" "}
+                          {+d.dimLb.toFixed(3)} lb（
+                          {Math.round((d.dimKg ?? 0) * 1000)} g，/
+                          {d.divisor ?? 139}）
+                        </>
+                      )}
                     </>
                   )}
                   <br />

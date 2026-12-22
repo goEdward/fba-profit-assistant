@@ -35,15 +35,31 @@ export function size(p: Partial<Input>, r: SizeRule | Rule) {
       lb: wt,
       row: Math.max(0, ceil(wt * 8) - 1),
       bulky: -1,
+      unitLb: wt,
+      dimLb: dim,
+      unitKg: p.kg,
+      dimKg: dim * 0.45359237,
+      divisor: r.divisor,
+      chargeBy: "毛重" as const,
     };
   if (fits(r.large) && Math.max(wt, dim) <= r.large[3] + 1e-9) {
     const lb = Math.max(wt, dim);
-    return { name: "大标", lb, row: Math.min(20, 7 + ceil(lb * 4)), bulky: -1 };
+    return {
+      name: "大标",
+      lb,
+      row: Math.min(20, 7 + ceil(lb * 4)),
+      bulky: -1,
+      unitLb: wt,
+      dimLb: dim,
+      unitKg: p.kg,
+      dimKg: dim * 0.45359237,
+      divisor: r.divisor,
+      chargeBy: (dim > wt + 1e-6 ? "体积重" : "毛重") as "毛重" | "体积重",
+    };
   }
-  const lb = Math.max(
-    wt,
-    (l * Math.max(w, r.minSide) * Math.max(h, r.minSide)) / r.divisor,
-  );
+  const dimBulky =
+    (l * Math.max(w, r.minSide) * Math.max(h, r.minSide)) / r.divisor;
+  const lb = Math.max(wt, dimBulky);
   const bulky = r.bulky.findIndex(fits);
   if (lb > r.maxLb + 1e-9 || l + 2 * (w + h) > r.maxGirth + 1e-9 || bulky < 0)
     throw Error("超大件或超限，需手填配送费及仓储费");
@@ -52,6 +68,12 @@ export function size(p: Partial<Input>, r: SizeRule | Rule) {
     lb,
     row: -1,
     bulky,
+    unitLb: wt,
+    dimLb: dimBulky,
+    unitKg: p.kg,
+    dimKg: dimBulky * 0.45359237,
+    divisor: r.divisor,
+    chargeBy: (dimBulky > wt + 1e-6 ? "体积重" : "毛重") as "毛重" | "体积重",
   };
 }
 // Referral categories and delivery tables have independent overrides.
@@ -143,6 +165,12 @@ export type DeliveryResult = {
   g?: number;
   bandLabel?: string;
   cepApplied?: boolean;
+  unitKg?: number;
+  dimKg?: number;
+  unitLb?: number;
+  dimLb?: number;
+  divisor?: number;
+  chargeBy?: "毛重" | "体积重";
 };
 export function delivery(
   p: Input,
@@ -172,7 +200,8 @@ export function delivery(
       bandLabel = "",
       bulky = -1,
       usedLow = false,
-      isSpecial = false;
+      isSpecial = false,
+      usedVol = false;
 
     const env = r.envelopes.find(
       (e) => fitsCm(dims, e.maxCm) && unitG <= e.maxG + 1e-6,
@@ -229,6 +258,7 @@ export function delivery(
             dimG <= x.maxDimG + 1e-6,
         );
         if (par) {
+          usedVol = dimG > unitG + 1e-6;
           chargeG = Math.max(unitG, dimG);
           const idx = par.tiers.findIndex(([g]) => chargeG <= g + 1e-6);
           const chosen = idx >= 0 ? idx : par.tiers.length - 1;
@@ -276,6 +306,7 @@ export function delivery(
               bandLabel = ">" + fmtG(ov.baseG) + " (+" + extraKg + " kg)";
             }
           } else {
+            usedVol = dimG > unitG + 1e-6;
             chargeG = Math.max(unitG, dimG);
             const extraKg = Math.max(0, ceil((chargeG - ov.baseG) / 1000));
             fee = ov.baseFee + extraKg * ov.perKg;
@@ -309,6 +340,10 @@ export function delivery(
       g: chargeG,
       bandLabel,
       cepApplied,
+      unitKg: p.kg,
+      dimKg: dimG / 1000,
+      divisor: r.divisor,
+      chargeBy: usedVol ? "体积重" : "毛重",
     };
   }
   const s = size(p, r),

@@ -13,9 +13,18 @@ export function freight(c: Route, p: Pack) {
   const cc = volume ? volume * (carton ? boxes : qty) : undefined;
   const dim = cc ? cc / c.divisor : undefined;
   const add = c.fee + c.extra;
+  const actualKg = actual !== undefined ? actual / qty : undefined;
+  const dimKg = dim !== undefined ? dim / qty : undefined;
   if (method === "fixed") {
     if (c.fixed === undefined) throw Error("填单件头程");
-    return { cost: c.fixed + add, basis: "单件", by: "固定" as const };
+    return {
+      cost: c.fixed + add,
+      basis: "单件",
+      by: "固定" as const,
+      actualKg,
+      dimKg,
+      divisor: c.divisor,
+    };
   }
   if (method === "cube") {
     if (!cc || !c.perCube) throw Error("缺尺寸或每方报价");
@@ -23,6 +32,9 @@ export function freight(c: Route, p: Pack) {
       cost: (cc / 1e6 / qty) * c.perCube + add,
       basis: (cc / 1e6 / qty).toFixed(5) + " m³",
       by: "按方" as const,
+      actualKg,
+      dimKg,
+      divisor: c.divisor,
     };
   }
   const raw =
@@ -42,11 +54,14 @@ export function freight(c: Route, p: Pack) {
     weight > raw
       ? ("起计重" as const)
       : method === "actual" || (method === "max" && actual! >= dim!)
-        ? ("实重" as const)
+        ? ("毛重" as const)
         : ("体积重" as const);
   return {
     cost: (bill * c.perKg) / qty + add,
     basis: (bill / qty).toFixed(3) + " kg",
     by,
+    actualKg,
+    dimKg,
+    divisor: c.divisor,
   };
 }

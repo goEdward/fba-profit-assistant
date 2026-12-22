@@ -119,7 +119,12 @@ export function DeliveryInfo({
         </span>
         <span>
           {d?.name}
-          {d?.chargeBy ? " · " + d.chargeBy : ""} {open ? "▴" : "▾"}
+          {d?.partial
+            ? " · 暂按" + (d.chargeBy ?? "毛重")
+            : d?.chargeBy
+              ? " · " + d.chargeBy
+              : ""}{" "}
+          {open ? "▴" : "▾"}
         </span>
       </button>
       <SeasonList rows={seasons} manual={manual} compact market={market} />
@@ -232,7 +237,8 @@ export function DeliveryInfo({
                 <p>
                   {d.unit === "g" ? (
                     <>
-                      {d.name} · 按{d.chargeBy ?? "毛重"}计费 · 计费重{" "}
+                      {d.name} · {d.partial ? "暂按" : "按"}
+                      {d.chargeBy ?? "毛重"}计费 · 计费重{" "}
                       {(d.g ?? 0) >= 1000
                         ? +((d.g ?? 0) / 1000).toFixed(3) + " kg"
                         : Math.round(d.g ?? 0) + " g"}
@@ -240,35 +246,47 @@ export function DeliveryInfo({
                         (d.cepApplied
                           ? " · 已享 CEP −€0.26"
                           : " · DE 单仓")}
-                      {d.unitKg !== undefined && d.dimKg !== undefined && (
-                        <>
-                          <br />
-                          毛重{" "}
-                          {d.unitKg >= 1
-                            ? +d.unitKg.toFixed(3) + " kg"
-                            : Math.round(d.unitKg * 1000) + " g"}{" "}
-                          · 体积重{" "}
-                          {d.dimKg >= 1
+                      <br />
+                      毛重{" "}
+                      {d.unitKg !== undefined
+                        ? d.unitKg >= 1
+                          ? +d.unitKg.toFixed(3) + " kg"
+                          : Math.round(d.unitKg * 1000) + " g"
+                        : "缺"}
+                      {" · 体积重 "}
+                      {d.dimKg !== undefined
+                        ? (d.dimKg >= 1
                             ? +d.dimKg.toFixed(3) + " kg"
-                            : Math.round(d.dimKg * 1000) + " g"}
-                          （/{d.divisor ?? 5000}）
-                        </>
-                      )}
+                            : Math.round(d.dimKg * 1000) + " g") +
+                          `（/${d.divisor ?? 5000}）`
+                        : "缺"}
                     </>
                   ) : (
                     <>
-                      {d.name} · 按{d.chargeBy ?? "毛重"}计费 ·{" "}
-                      {+(d.lb * 16).toFixed(4)} oz（{+d.lb.toFixed(5)} lb）
-                      {d.unitLb !== undefined && d.dimLb !== undefined && (
-                        <>
-                          <br />
-                          毛重 {+d.unitLb.toFixed(3)} lb（
-                          {Math.round((d.unitKg ?? 0) * 1000)} g）· 体积重{" "}
-                          {+d.dimLb.toFixed(3)} lb（
-                          {Math.round((d.dimKg ?? 0) * 1000)} g，/
-                          {d.divisor ?? 139}）
-                        </>
-                      )}
+                      {d.name} · {d.partial ? "暂按" : "按"}
+                      {d.chargeBy ?? "毛重"}计费 · {+(d.lb * 16).toFixed(4)}{" "}
+                      oz（{+d.lb.toFixed(5)} lb）
+                      <br />
+                      毛重{" "}
+                      {d.unitLb !== undefined
+                        ? `${+d.unitLb.toFixed(3)} lb（${Math.round((d.unitKg ?? 0) * 1000)} g）`
+                        : "缺"}
+                      {" · 体积重 "}
+                      {d.dimLb !== undefined
+                        ? `${+d.dimLb.toFixed(3)} lb（${Math.round((d.dimKg ?? 0) * 1000)} g，/${d.divisor ?? 139}）`
+                        : "缺"}
+                    </>
+                  )}
+                  {d.partial === "缺尺寸" && (
+                    <>
+                      <br />
+                      注：缺包装尺寸，暂按毛重保守估算，未判体积重与超规。
+                    </>
+                  )}
+                  {d.partial === "缺毛重" && (
+                    <>
+                      <br />
+                      注：缺包装毛重，暂按体积重估算，若实重更重会增加费用。
                     </>
                   )}
                   <br />

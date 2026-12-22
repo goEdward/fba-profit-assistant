@@ -19,14 +19,66 @@ const fitsCm = (dims: [number, number, number], max: [number, number, number]) =
   dims[0] <= max[0] + 1e-6 &&
   dims[1] <= max[1] + 1e-6 &&
   dims[2] <= max[2] + 1e-6;
-export function size(p: Partial<Input>, r: SizeRule | Rule) {
+const fitsPartialCm = (known: number[], max: [number, number, number]) =>
+  known.every((v, i) => v <= max[i] + 1e-6);
+export function size(
+  p: Partial<Input>,
+  r: SizeRule | Rule,
+  allowPartial = false,
+) {
   if ("scheme" in r && r.scheme === "eu")
     throw Error("仅支持美国站尺寸分层");
-  if (!p.kg || !p.l || !p.w || !p.h || Math.min(p.kg, p.l, p.w, p.h) <= 0)
+  const hasDims = !!(p.l && p.w && p.h && Math.min(p.l, p.w, p.h) > 0);
+  const hasKg = !!(p.kg && p.kg > 0);
+  if ((!hasDims && !hasKg) || (!allowPartial && (!hasDims || !hasKg)))
     throw Error("缺包装长宽高或毛重");
-  const [l, w, h] = [p.l, p.w, p.h].map((x) => x / 2.54).sort((a, b) => b - a);
-  const wt = p.kg / 0.45359237,
-    dim = (l * w * h) / r.divisor;
+  if (!hasDims && hasKg) {
+    const wt = p.kg! / 0.45359237;
+    const known = [p.l, p.w, p.h]
+      .filter((x): x is number => !!(x && x > 0))
+      .map((x) => x / 2.54)
+      .sort((a, b) => b - a);
+    const fitsKnown = (a: number[]) =>
+      known.every((v, i) => v <= a[i] + 1e-9);
+    // Without complete dimensions, avoid under-estimating into small standard.
+    if (wt <= r.large[3] + 1e-9 && fitsKnown(r.large)) {
+      return {
+        name: "大标",
+        lb: wt,
+        row: Math.min(20, 7 + ceil(wt * 4)),
+        bulky: -1,
+        unitLb: wt,
+        dimLb: undefined as number | undefined,
+        unitKg: p.kg!,
+        dimKg: undefined as number | undefined,
+        divisor: r.divisor,
+        chargeBy: "毛重" as "毛重" | "体积重",
+        partial: "缺尺寸" as "缺尺寸" | "缺毛重" | undefined,
+      };
+    }
+    const bulky = r.bulky.findIndex(fitsKnown);
+    if (wt > r.maxLb + 1e-9 || bulky < 0)
+      throw Error("超大件或超限，需手填配送费及仓储费");
+    return {
+      name: ["小号大件", "中号大件", "大号大件", "超大号大件"][bulky],
+      lb: wt,
+      row: -1,
+      bulky,
+      unitLb: wt,
+      dimLb: undefined as number | undefined,
+      unitKg: p.kg!,
+      dimKg: undefined as number | undefined,
+      divisor: r.divisor,
+      chargeBy: "毛重" as "毛重" | "体积重",
+      partial: "缺尺寸" as "缺尺寸" | "缺毛重" | undefined,
+    };
+  }
+  const [l, w, h] = [p.l!, p.w!, p.h!]
+    .map((x) => x / 2.54)
+    .sort((a, b) => b - a);
+  const dim = (l * w * h) / r.divisor;
+  const wt = hasKg ? p.kg! / 0.45359237 : dim;
+  const partial = hasKg ? undefined : ("缺毛重" as const);
   const fits = (a: number[]) =>
     l <= a[0] + 1e-9 && w <= a[1] + 1e-9 && h <= a[2] + 1e-9;
   if (fits(r.small) && Math.max(wt, dim) <= r.small[3] + 1e-9)
@@ -35,12 +87,13 @@ export function size(p: Partial<Input>, r: SizeRule | Rule) {
       lb: wt,
       row: Math.max(0, ceil(wt * 8) - 1),
       bulky: -1,
-      unitLb: wt,
+      unitLb: hasKg ? wt : undefined,
       dimLb: dim,
-      unitKg: p.kg,
+      unitKg: hasKg ? p.kg! : undefined,
       dimKg: dim * 0.45359237,
       divisor: r.divisor,
-      chargeBy: "毛重" as const,
+      chargeBy: (hasKg ? "毛重" : "体积重") as "毛重" | "体积重",
+      partial,
     };
   if (fits(r.large) && Math.max(wt, dim) <= r.large[3] + 1e-9) {
     const lb = Math.max(wt, dim);
@@ -49,17 +102,20 @@ export function size(p: Partial<Input>, r: SizeRule | Rule) {
       lb,
       row: Math.min(20, 7 + ceil(lb * 4)),
       bulky: -1,
-      unitLb: wt,
+      unitLb: hasKg ? wt : undefined,
       dimLb: dim,
-      unitKg: p.kg,
+      unitKg: hasKg ? p.kg! : undefined,
       dimKg: dim * 0.45359237,
       divisor: r.divisor,
-      chargeBy: (dim > wt + 1e-6 ? "体积重" : "毛重") as "毛重" | "体积重",
+      chargeBy: (!hasKg || dim > wt + 1e-6 ? "体积重" : "毛重") as
+        | "毛重"
+        | "体积重",
+      partial,
     };
   }
   const dimBulky =
     (l * Math.max(w, r.minSide) * Math.max(h, r.minSide)) / r.divisor;
-  const lb = Math.max(wt, dimBulky);
+  const lb = hasKg ? Math.max(wt, dimBulky) : dimBulky;
   const bulky = r.bulky.findIndex(fits);
   if (lb > r.maxLb + 1e-9 || l + 2 * (w + h) > r.maxGirth + 1e-9 || bulky < 0)
     throw Error("超大件或超限，需手填配送费及仓储费");
@@ -68,12 +124,15 @@ export function size(p: Partial<Input>, r: SizeRule | Rule) {
     lb,
     row: -1,
     bulky,
-    unitLb: wt,
+    unitLb: hasKg ? wt : undefined,
     dimLb: dimBulky,
-    unitKg: p.kg,
+    unitKg: hasKg ? p.kg! : undefined,
     dimKg: dimBulky * 0.45359237,
     divisor: r.divisor,
-    chargeBy: (dimBulky > wt + 1e-6 ? "体积重" : "毛重") as "毛重" | "体积重",
+    chargeBy: (!hasKg || dimBulky > wt + 1e-6 ? "体积重" : "毛重") as
+      | "毛重"
+      | "体积重",
+    partial,
   };
 }
 // Referral categories and delivery tables have independent overrides.
@@ -124,16 +183,22 @@ export function feeBand(
   const column = below && !excluded ? 0 : cents(price) <= r.prices[1] ? 1 : 2;
   return { kind: deliveryKind(p), column, low: column === 0, excluded };
 }
-function isEuOversize(p: Partial<Input>, r: EuDeliveryRule) {
-  if (!p.kg || !p.l || !p.w || !p.h || Math.min(p.kg, p.l, p.w, p.h) <= 0)
+function isEuOversize(
+  p: Partial<Input>,
+  r: EuDeliveryRule,
+  allowPartial = false,
+) {
+  const hasDims = !!(p.l && p.w && p.h && Math.min(p.l, p.w, p.h) > 0);
+  const hasKg = !!(p.kg && p.kg > 0);
+  if (!hasDims || (!allowPartial && !hasKg))
     throw Error("缺包装长宽高或毛重");
-  const dims = [p.l, p.w, p.h].sort((a, b) => b - a) as [
+  const dims = [p.l!, p.w!, p.h!].sort((a, b) => b - a) as [
     number,
     number,
     number,
   ];
-  const unitG = p.kg * 1000,
-    dimG = ((dims[0] * dims[1] * dims[2]) / r.divisor) * 1000;
+  const dimG = ((dims[0] * dims[1] * dims[2]) / r.divisor) * 1000,
+    unitG = hasKg ? p.kg! * 1000 : dimG;
   if (r.envelopes.some((e) => fitsCm(dims, e.maxCm) && unitG <= e.maxG + 1e-6))
     return false;
   if (
@@ -171,12 +236,13 @@ export type DeliveryResult = {
   dimLb?: number;
   divisor?: number;
   chargeBy?: "毛重" | "体积重";
+  partial?: "缺尺寸" | "缺毛重";
 };
 export function delivery(
   p: Input,
   rates: Rates,
   price = cents(p.price - p.discount),
-  opts?: { cep?: boolean },
+  opts?: { cep?: boolean; allowPartial?: boolean },
 ): DeliveryResult {
   const r = at(rates.delivery, p.date);
   if (!r) throw Error("配送费表过期或日期未覆盖");
@@ -184,16 +250,25 @@ export function delivery(
   if (!f) throw Error("附加费版本缺失");
   const band = feeBand(p, r, price);
   if (isEuRule(r)) {
-    if (!p.kg || !p.l || !p.w || !p.h || Math.min(p.kg, p.l, p.w, p.h) <= 0)
+    const hasDims = !!(p.l && p.w && p.h && Math.min(p.l, p.w, p.h) > 0);
+    const hasKg = !!(p.kg && p.kg > 0);
+    if ((!hasDims && !hasKg) || (!opts?.allowPartial && (!hasDims || !hasKg)))
       throw Error("缺包装长宽高或毛重");
-    const dims = [p.l, p.w, p.h].sort((a, b) => b - a) as [
-      number,
-      number,
-      number,
-    ];
-    const unitG = p.kg * 1000,
-      dimG = ((dims[0] * dims[1] * dims[2]) / r.divisor) * 1000,
-      girth = dims[0] + 2 * (dims[1] + dims[2]);
+    const partial =
+      hasKg && !hasDims ? "缺尺寸" : hasDims && !hasKg ? "缺毛重" : undefined;
+    const dims = hasDims
+      ? ([p.l!, p.w!, p.h!].sort((a, b) => b - a) as [number, number, number])
+      : undefined;
+    const known = [p.l, p.w, p.h]
+      .filter((v): v is number => !!(v && v > 0))
+      .sort((a, b) => b - a);
+    const dimG = dims
+      ? ((dims[0] * dims[1] * dims[2]) / r.divisor) * 1000
+      : undefined;
+    const unitG = hasKg ? p.kg! * 1000 : dimG!;
+    const girth = dims ? dims[0] + 2 * (dims[1] + dims[2]) : undefined;
+    const fits = (maxCm: [number, number, number]) =>
+      dims ? fitsCm(dims, maxCm) : fitsPartialCm(known, maxCm);
     let name = "",
       fee = 0,
       chargeG = unitG,
@@ -201,11 +276,11 @@ export function delivery(
       bulky = -1,
       usedLow = false,
       isSpecial = false,
-      usedVol = false;
+      usedVol = !hasKg;
 
-    const env = r.envelopes.find(
-      (e) => fitsCm(dims, e.maxCm) && unitG <= e.maxG + 1e-6,
-    );
+    const env = dims
+      ? r.envelopes.find((e) => fitsCm(dims, e.maxCm) && unitG <= e.maxG + 1e-6)
+      : undefined;
     if (env) {
       name = env.name;
       usedLow = band.low;
@@ -214,12 +289,10 @@ export function delivery(
       bandLabel = "≤" + fmtG(env.maxG);
     } else if (
       band.low &&
-      r.lowParcels.some(
-        (lp) => fitsCm(dims, lp.maxCm) && unitG <= lp.maxG + 1e-6,
-      )
+      r.lowParcels.some((lp) => fits(lp.maxCm) && unitG <= lp.maxG + 1e-6)
     ) {
       const lp = r.lowParcels.find(
-        (x) => fitsCm(dims, x.maxCm) && unitG <= x.maxG + 1e-6,
+        (x) => fits(x.maxCm) && unitG <= x.maxG + 1e-6,
       )!;
       name = lp.name;
       usedLow = true;
@@ -236,9 +309,7 @@ export function delivery(
           ? r.apparelParcels
           : r.selectedParcels;
       const sel = isSelected
-        ? selList.find(
-            (sp) => fitsCm(dims, sp.maxCm) && unitG <= sp.maxUnitG + 1e-6,
-          )
+        ? selList.find((sp) => fits(sp.maxCm) && unitG <= sp.maxUnitG + 1e-6)
         : undefined;
       if (sel) {
         const steps = Math.max(0, ceil((unitG - 100) / 100));
@@ -253,13 +324,13 @@ export function delivery(
       } else {
         const par = r.parcels.find(
           (x) =>
-            fitsCm(dims, x.maxCm) &&
+            fits(x.maxCm) &&
             unitG <= x.maxUnitG + 1e-6 &&
-            dimG <= x.maxDimG + 1e-6,
+            (dimG === undefined || dimG <= x.maxDimG + 1e-6),
         );
         if (par) {
-          usedVol = dimG > unitG + 1e-6;
-          chargeG = Math.max(unitG, dimG);
+          usedVol = !hasKg || (dimG !== undefined && dimG > unitG + 1e-6);
+          chargeG = dimG !== undefined ? Math.max(unitG, dimG) : unitG;
           const idx = par.tiers.findIndex(([g]) => chargeG <= g + 1e-6);
           const chosen = idx >= 0 ? idx : par.tiers.length - 1;
           const [upper, tierFee] = par.tiers[chosen];
@@ -269,21 +340,26 @@ export function delivery(
           bandLabel =
             prev > 0 ? ">" + fmtG(prev) + " 至 " + fmtG(upper) : "≤" + fmtG(upper);
         } else {
+          const longest = dims ? dims[0] : (known[0] ?? 0);
           const specialCond =
-            unitG > 31500 + 1e-6 || dims[0] > 175 + 1e-6 || girth > 360 + 1e-6;
+            unitG > 31500 + 1e-6 ||
+            longest > 175 + 1e-6 ||
+            (girth !== undefined && girth > 360 + 1e-6);
           const idx = specialCond
             ? r.oversize.findIndex((o) => o.special)
             : r.oversize.findIndex((o) => {
                 if (o.special) return false;
                 const dimOk = o.maxCm
-                  ? fitsCm(dims, o.maxCm)
-                  : dims[0] <= (o.maxLongest ?? 175) + 1e-6 &&
-                    girth <= (o.maxGirth ?? 360) + 1e-6;
+                  ? fits(o.maxCm)
+                  : longest <= (o.maxLongest ?? 175) + 1e-6 &&
+                    (girth === undefined || girth <= (o.maxGirth ?? 360) + 1e-6);
                 const wtOk =
                   (o.minUnitG === undefined || unitG > o.minUnitG + 1e-6) &&
                   unitG <= o.maxUnitG + 1e-6;
                 const volOk =
-                  o.maxDimG === undefined || dimG <= o.maxDimG + 1e-6;
+                  dimG === undefined ||
+                  o.maxDimG === undefined ||
+                  dimG <= o.maxDimG + 1e-6;
                 return dimOk && wtOk && volOk;
               });
           const ov =
@@ -306,8 +382,8 @@ export function delivery(
               bandLabel = ">" + fmtG(ov.baseG) + " (+" + extraKg + " kg)";
             }
           } else {
-            usedVol = dimG > unitG + 1e-6;
-            chargeG = Math.max(unitG, dimG);
+            usedVol = !hasKg || (dimG !== undefined && dimG > unitG + 1e-6);
+            chargeG = dimG !== undefined ? Math.max(unitG, dimG) : unitG;
             const extraKg = Math.max(0, ceil((chargeG - ov.baseG) / 1000));
             fee = ov.baseFee + extraKg * ov.perKg;
             bandLabel =
@@ -340,13 +416,14 @@ export function delivery(
       g: chargeG,
       bandLabel,
       cepApplied,
-      unitKg: p.kg,
-      dimKg: dimG / 1000,
+      unitKg: hasKg ? p.kg! : undefined,
+      dimKg: dimG !== undefined ? dimG / 1000 : undefined,
       divisor: r.divisor,
       chargeBy: usedVol ? "体积重" : "毛重",
+      partial,
     };
   }
-  const s = size(p, r),
+  const s = size(p, r, opts?.allowPartial),
     t = r[band.kind],
     i = band.column;
   const step = s.bulky >= 0 ? 16 : s.row === 20 ? t.stepOz : s.row < 8 ? 2 : 4;
@@ -414,11 +491,33 @@ export function commission(
   );
 }
 // The sale date is exclusive. Each previous inventory day uses its own calendar month.
-export function storage(p: Input, rates: Rates, days: number, util: number) {
-  if (!days) return { cost: 0, versions: ["0 天"] };
-  if (!p.l || !p.w || !p.h || !p.kg) throw Error("仓储需包装规格或手填");
-  const cuFt = (p.l * p.w * p.h) / 30.48 ** 3,
-    cbm = (p.l * p.w * p.h) / 1e6,
+export function storage(
+  p: Input,
+  rates: Rates,
+  days: number,
+  util: number,
+  opts?: { allowPartial?: boolean },
+) {
+  if (!days)
+    return {
+      cost: 0,
+      versions: ["0 天"],
+      partial: undefined as "缺尺寸" | "缺毛重" | undefined,
+    };
+  const hasDims = !!(p.l && p.w && p.h && Math.min(p.l, p.w, p.h) > 0);
+  const hasKg = !!(p.kg && p.kg > 0);
+  if (!hasDims) {
+    if (opts?.allowPartial && hasKg)
+      return {
+        cost: 0,
+        versions: ["缺尺寸暂按 0"],
+        partial: "缺尺寸" as const,
+      };
+    throw Error("仓储需包装规格或手填");
+  }
+  if (!hasKg && !opts?.allowPartial) throw Error("仓储需包装规格或手填");
+  const cuFt = (p.l! * p.w! * p.h!) / 30.48 ** 3,
+    cbm = (p.l! * p.w! * p.h!) / 1e6,
     end = Date.parse(p.date);
   let cost = 0;
   const versions = new Set<string>(),
@@ -435,8 +534,8 @@ export function storage(p: Input, rates: Rates, days: number, util: number) {
     if (!sizes.has(rule)) {
       const over =
         "scheme" in rule && rule.scheme === "eu"
-          ? isEuOversize(p, rule)
-          : size(p, rule as SizeRule).bulky >= 0;
+          ? isEuOversize(p, rule, opts?.allowPartial)
+          : size(p, rule as SizeRule, opts?.allowPartial).bulky >= 0;
       sizes.set(rule, over ? 1 : 0);
     }
     const i = sizes.get(rule)!,
@@ -476,16 +575,24 @@ export function storage(p: Input, rates: Rates, days: number, util: number) {
         (r.unified ? count : 1);
     }
   }
-  return { cost, versions: [...versions] };
+  return {
+    cost,
+    versions: [...versions],
+    partial: (hasKg ? undefined : "缺毛重") as "缺尺寸" | "缺毛重" | undefined,
+  };
 }
 
-export function placementEstimate(p: Partial<Input>, r: Rates) {
+export function placementEstimate(
+  p: Partial<Input>,
+  r: Rates,
+  opts?: { allowPartial?: boolean },
+) {
   if (!p.date) return;
   const rates = at(r.placement, p.date),
     def = at(r.delivery, p.date);
   if (!rates || !def || isEuRule(def)) return;
   try {
-    const tier = size(p, def);
+    const tier = size(p, def, opts?.allowPartial);
     if (tier.bulky >= 0) return;
     return (tier.row < 8 ? rates.small : rates.large).find(
       ([lb]) => tier.lb <= lb + 1e-9,
@@ -531,7 +638,7 @@ export function seasonalFees(
   p: Input | undefined,
   rates: Rates,
   date: string,
-  opts?: { cep?: boolean },
+  opts?: { cep?: boolean; allowPartial?: boolean },
 ) {
   return rates.delivery.flatMap((rule) => {
     const boundaries = new Set([rule.from]);

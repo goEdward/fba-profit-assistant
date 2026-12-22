@@ -532,4 +532,60 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
     expect(denseFba.dimKg).toBeCloseTo((11 * 11 * 11) / 5000, 5);
     expect(denseFba.unitKg).toBeCloseTo(0.99, 5);
   });
+
+  it("supports bidirectional partial-spec estimation (weight-only or dims-only) with partial remarks", () => {
+    const ukDef = defaults("UK");
+    // Weight-only (like B01J6RN7KW: 26×2×? cm, 161 g, £6.32 Kitchen)
+    const weightOnly = ukItem({
+      l: 26,
+      w: 2,
+      h: undefined,
+      kg: 0.161,
+      price: 6.32,
+      cat: "厨房用品",
+      date: "2026-12-22",
+    });
+    expect(() => freight(ukDef.routes[0], weightOnly)).toThrow();
+    expect(() => delivery(weightOnly, ukRates)).toThrow();
+    const fW = freight(ukDef.routes[0], weightOnly, { allowPartial: true });
+    expect(fW.partial).toBe("缺尺寸");
+    expect(fW.by).toBe("毛重");
+    expect(fW.cost).toBeCloseTo(0.161 * 25, 2);
+    const dW = delivery(weightOnly, ukRates, undefined, { allowPartial: true });
+    expect(dW.partial).toBe("缺尺寸");
+    expect(dW.chargeBy).toBe("毛重");
+    expect(dW.low).toBe(true);
+    const sW = storage(weightOnly, ukRates, 30, 0, { allowPartial: true });
+    expect(sW.cost).toBe(0);
+    expect(sW.partial).toBe("缺尺寸");
+    const qW = quote(weightOnly, ukDef, ukRates, ukDef.routes[0], 8.57, {
+      allowPartial: true,
+    });
+    expect(qW.cap(30)).toBeDefined();
+
+    // Dims-only (24×16×6 cm, missing weight)
+    const dimsOnly = ukItem({
+      l: 24,
+      w: 16,
+      h: 6,
+      kg: undefined,
+      price: 25,
+      cat: "家居用品",
+      date: "2026-12-22",
+    });
+    const fD = freight(ukDef.routes[0], dimsOnly, { allowPartial: true });
+    expect(fD.partial).toBe("缺毛重");
+    expect(fD.by).toBe("体积重");
+    expect(fD.cost).toBeCloseTo(((24 * 16 * 6) / 6000) * 25, 2);
+    const dD = delivery(dimsOnly, ukRates, undefined, { allowPartial: true });
+    expect(dD.partial).toBe("缺毛重");
+    expect(dD.chargeBy).toBe("体积重");
+    const sD = storage(dimsOnly, ukRates, 30, 0, { allowPartial: true });
+    expect(sD.cost).toBeGreaterThan(0);
+    expect(sD.partial).toBe("缺毛重");
+    const qD = quote(dimsOnly, ukDef, ukRates, ukDef.routes[0], 8.57, {
+      allowPartial: true,
+    });
+    expect(qD.cap(30)).toBeGreaterThan(0);
+  });
 });

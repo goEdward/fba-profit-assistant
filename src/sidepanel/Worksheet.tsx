@@ -279,15 +279,38 @@ export function Worksheet({
   };
   const specNames = { l: "长", w: "宽", h: "高", kg: "毛重" } as const;
   const estimatedFields = autoSpecs.map((k) => specNames[k]).join("、");
+  const hasFullDims = !!(
+    values.l &&
+    values.w &&
+    values.h &&
+    Math.min(values.l, values.w, values.h) > 0
+  );
+  const hasKg = !!(values.kg && values.kg > 0);
+  const partialMode: "缺尺寸" | "缺毛重" | undefined =
+    hasKg && !hasFullDims ? "缺尺寸" : hasFullDims && !hasKg ? "缺毛重" : undefined;
+  const missingDimNames = (["l", "w", "h"] as const)
+    .filter((k) => !(values[k] && values[k]! > 0))
+    .map((k) => specNames[k])
+    .join("、");
+  const partialNote =
+    partialMode === "缺尺寸"
+      ? `缺包装尺寸（还缺${missingDimNames}）：已暂按毛重估算头程与 FBA，仓储暂按 0（未判体积重与超规），补齐尺寸后自动重算。`
+      : partialMode === "缺毛重"
+        ? "缺包装毛重：已暂按体积重估算头程与 FBA（若实重更重会增加费用），补齐毛重后自动重算。"
+        : "";
+  const calcOpts = partialMode ? { allowPartial: true } : undefined;
   const parsed = inputSchema.safeParse(values);
   const p = parsed.data;
   const validSettings = settingsSchema.safeParse(s);
   const r = s.rates ?? builtinFor(market);
-  const deliveryOpts = s.cep ? { cep: true } : undefined;
+  const deliveryOpts =
+    s.cep || partialMode
+      ? { cep: !!s.cep, allowPartial: !!partialMode }
+      : undefined;
   const rule = at(r.delivery, values.date),
     ref = at(r.referral, values.date);
   const autoPlacement = meta.hasPlacement
-    ? placementEstimate(values, r)
+    ? placementEstimate(values, r, calcOpts)
     : undefined;
   const placement = meta.hasPlacement
     ? (values.placement ?? s.placement ?? autoPlacement)
@@ -320,10 +343,7 @@ export function Worksheet({
   if (!values.cat && values.commission === undefined && !p)
     issues.push("请选择收费类目");
 
-  if (
-    values.fba === undefined &&
-    (!values.kg || !values.l || !values.w || !values.h)
-  )
+  if (values.fba === undefined && !hasFullDims && !hasKg)
     issues.push("补包装规格或手填配送、仓储");
   if (meta.hasPlacement && placement === undefined)
     issues.push("填入库配置费（无则填 0）");
@@ -361,7 +381,7 @@ export function Worksheet({
   if (ship?.error && !ship.error.startsWith("缺包装")) errors.add(ship.error);
   const storageResult =
     active && active.storage === undefined
-      ? attempt(() => storage(active, r, s.days, s.util))
+      ? attempt(() => storage(active, r, s.days, s.util, calcOpts))
       : undefined;
   if (
     storageResult?.error &&
@@ -391,7 +411,7 @@ export function Worksheet({
   const missingRoutes: string[] = [];
   const rows = s.routes.map((c) => {
     const override = values.unitFreight?.[c.id];
-    const automatic = attempt(() => freight(c, values));
+    const automatic = attempt(() => freight(c, values, calcOpts));
     const cost =
       typeof override === "number" && override >= 0
         ? {
@@ -402,13 +422,14 @@ export function Worksheet({
               actualKg: automatic.v?.actualKg,
               dimKg: automatic.v?.dimKg,
               divisor: c.divisor,
+              partial: undefined,
             },
             error: undefined,
           }
         : automatic;
     const result =
       active && fx && validSettings.success
-        ? attempt(() => quote(active, s, r, c, fx))
+        ? attempt(() => quote(active, s, r, c, fx, calcOpts))
         : undefined;
     if (cost.error) missingRoutes.push(c.name);
     else if (result?.error) errors.add(result.error);
@@ -442,6 +463,7 @@ export function Worksheet({
     " · FBA " +
     usd(fbaAmount) +
     "\n" +
+    (partialNote ? "备注：" + partialNote + "\n" : "") +
     (estimatedFields ? estimatedFields + "按商品自身规格估算 · " : "") +
     (meta.hasPlacement
       ? "入库" + placementSource + " " + usd(placement)
@@ -506,15 +528,22 @@ export function Worksheet({
               {rate && (
                 <small>
                   按 {rate}
-                  {a.f.by ? " · " + a.f.by : ""}
+                  {a.f.by
+                    ? " · " + (a.f.partial ? "暂按" : "") + a.f.by
+                    : ""}
                 </small>
               )}
               {a.override === undefined &&
-                a.f.dimKg !== undefined &&
-                a.f.actualKg !== undefined && (
+                (a.f.dimKg !== undefined || a.f.actualKg !== undefined) && (
                   <small>
-                    毛重 {a.f.actualKg.toFixed(3)} / 体积重{" "}
-                    {a.f.dimKg.toFixed(3)} kg
+                    毛重{" "}
+                    {a.f.actualKg !== undefined
+                      ? a.f.actualKg.toFixed(3) + " kg"
+                      : "缺"}{" "}
+                    / 体积重{" "}
+                    {a.f.dimKg !== undefined
+                      ? a.f.dimKg.toFixed(3) + " kg"
+                      : "缺"}
                   </small>
                 )}
             </>
@@ -819,21 +848,34 @@ export function Worksheet({
       )
         ? pair[0].row.c.divisor
         : undefined;
-    if (sharedDivisor && hasDims) {
-      const dimKg = (values.l! * values.w! * values.h!) / sharedDivisor;
+    if (sharedDivisor && (hasDims || hasKg)) {
+      const dimKg = hasDims
+        ? (values.l! * values.w! * values.h!) / sharedDivisor
+        : undefined;
       const actualKg = values.kg;
       const activeRows = pair.filter((x) => x.row.override === undefined);
       const bases = [
         ...new Set(activeRows.map((x) => x.row.f?.by).filter(Boolean)),
       ];
+      const isPartial = activeRows.some((x) => x.row.f?.partial);
       return (
         <p className="weightMeta">
           <span>
-            体积重 <b>{dimKg.toFixed(3)} kg</b>（/{sharedDivisor}）
-            {actualKg ? ` · 毛重 ${actualKg.toFixed(3)} kg` : " · 毛重待填"}
+            {dimKg !== undefined ? (
+              <>
+                体积重 <b>{dimKg.toFixed(3)} kg</b>（/{sharedDivisor}）
+              </>
+            ) : (
+              "缺尺寸（体积重未知）"
+            )}
+            {actualKg ? ` · 毛重 ${actualKg.toFixed(3)} kg` : " · 缺毛重"}
           </span>
           {activeRows.length === pair.length && bases.length === 1 ? (
-            <b>头程按{bases[0]}计费</b>
+            <b>
+              头程{isPartial ? "暂按" : "按"}
+              {bases[0]}
+              {isPartial ? "估算" : "计费"}
+            </b>
           ) : activeRows.length === 0 ? (
             <b>头程已手填</b>
           ) : (
@@ -843,7 +885,7 @@ export function Worksheet({
                   x.row.override !== undefined
                     ? `${x.label}手填`
                     : x.row.f?.by
-                      ? `${x.label}按${x.row.f.by}`
+                      ? `${x.label}${x.row.f.partial ? "暂按" : "按"}${x.row.f.by}`
                       : "",
                 )
                 .filter(Boolean)
@@ -1002,7 +1044,8 @@ export function Worksheet({
     />
   );
   const needsPack =
-    (!values.kg || !values.l || !values.w || !values.h) &&
+    !hasFullDims &&
+    !hasKg &&
     (values.fba === undefined ||
       (meta.hasPlacement && placement === undefined) ||
       (!values.storage && values.storage !== 0 && s.days > 0) ||
@@ -1020,7 +1063,7 @@ export function Worksheet({
           missingSpecs.map((k) => specNames[k]).join("、") +
           "，补齐后自动重算",
       );
-    } else {
+    } else if (!partialMode) {
       for (const row of [sea, air]) {
         if (row && !row.f)
           missing.push(
@@ -1082,8 +1125,7 @@ export function Worksheet({
           </div>
         )}
         {proof}
-        {((needsPack && !(values.l && values.w && values.h)) ||
-          editingPack) && (
+        {((!hasFullDims && values.fba === undefined) || editingPack) && (
           <div className="packHelp" onFocus={() => setEditingPack(true)}>
             <div className="line">
               <small>销售包装 · 手填后自动保存</small>
@@ -1104,6 +1146,7 @@ export function Worksheet({
             {estimatedFields}按商品自身规格估算，请复核。{stopEstimate}
           </p>
         )}
+        {partialNote && <p className="alert">{partialNote}</p>}
         {deliveryInfo}
         <div className="line capline">
           <b>采购上限</b>
@@ -1145,7 +1188,12 @@ export function Worksheet({
         )}
         <p className="fees">
           佣金 {usd(referral)} · 仓储 {usd(stock)}（
-          {values.storage === undefined ? s.days + " 天" : "手填"}）
+          {values.storage !== undefined
+            ? "手填"
+            : storageResult?.v?.partial === "缺尺寸"
+              ? "缺尺寸暂按 0"
+              : s.days + " 天"}
+          ）
           {!meta.hasPlacement && vatRate > 0 ? " · VAT " + usd(vatCost) : ""}
           {dsfRate > 0 ? " · DSF " + usd(dsfCost) : ""}
         </p>
@@ -1295,6 +1343,7 @@ export function Worksheet({
             {estimatedFields}按商品自身规格估算，请复核。{stopEstimate}
           </p>
         )}
+        {partialNote && <p className="alert">{partialNote}</p>}
         {itemEstimate}
         {deliveryInfo}
         {proof}

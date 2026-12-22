@@ -1,6 +1,10 @@
 import { routeSchema, type Route } from "../storage/model";
 export type Pack = { l?: number; w?: number; h?: number; kg?: number };
-export function freight(c: Route, p: Pack) {
+export function freight(
+  c: Route,
+  p: Pack,
+  opts?: { allowPartial?: boolean },
+) {
   if (!routeSchema.safeParse(c).success) throw Error("渠道参数无效");
   const { carton, units, boxes, method } = c;
   const qty = units * boxes;
@@ -24,6 +28,7 @@ export function freight(c: Route, p: Pack) {
       actualKg,
       dimKg,
       divisor: c.divisor,
+      partial: undefined as "缺尺寸" | "缺毛重" | undefined,
     };
   }
   if (method === "cube") {
@@ -35,16 +40,24 @@ export function freight(c: Route, p: Pack) {
       actualKg,
       dimKg,
       divisor: c.divisor,
+      partial: undefined as "缺尺寸" | "缺毛重" | undefined,
     };
   }
-  const raw =
-    method === "actual"
-      ? actual
-      : method === "volume"
-        ? dim
-        : dim && actual
-          ? Math.max(dim, actual)
-          : undefined;
+  let partial: "缺尺寸" | "缺毛重" | undefined;
+  let raw: number | undefined;
+  if (method === "actual") {
+    raw = actual;
+  } else if (method === "volume") {
+    raw = dim;
+  } else if (dim && actual) {
+    raw = Math.max(dim, actual);
+  } else if (opts?.allowPartial && actual && !dim) {
+    raw = actual;
+    partial = "缺尺寸";
+  } else if (opts?.allowPartial && dim && !actual) {
+    raw = dim;
+    partial = "缺毛重";
+  }
   if (!raw || !c.perKg) throw Error("缺计费规格或公斤报价");
   if (c.min > 0 && qty === 1 && !c.singleShipment)
     throw Error("请填整票件数或确认单件发货");
@@ -53,7 +66,9 @@ export function freight(c: Route, p: Pack) {
   const by =
     weight > raw
       ? ("起计重" as const)
-      : method === "actual" || (method === "max" && actual! >= dim!)
+      : method === "actual" ||
+          partial === "缺尺寸" ||
+          (method === "max" && !partial && actual! >= dim!)
         ? ("毛重" as const)
         : ("体积重" as const);
   return {
@@ -63,5 +78,6 @@ export function freight(c: Route, p: Pack) {
     actualKg,
     dimKg,
     divisor: c.divisor,
+    partial,
   };
 }

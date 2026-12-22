@@ -58,14 +58,19 @@ export function reverse(
     result = cents(result - 0.01);
   return result;
 }
-export function platform(p: Input, s: Settings, r: Rates) {
+export function platform(
+  p: Input,
+  s: Settings,
+  r: Rates,
+  opts?: { allowPartial?: boolean },
+) {
   const stock =
     p.storage === undefined
-      ? storage(p, r, s.days, s.util)
-      : { cost: p.storage, versions: ["手填总额"] };
+      ? storage(p, r, s.days, s.util, opts)
+      : { cost: p.storage, versions: ["手填总额"], partial: undefined };
   const market = ratesMarket(r);
   const placement = MARKETS[market].hasPlacement
-    ? (p.placement ?? s.placement ?? placementEstimate(p, r))
+    ? (p.placement ?? s.placement ?? placementEstimate(p, r, opts))
     : (p.placement ?? s.placement ?? 0);
   if (placement === undefined) throw Error("缺单件入库配置费，无费用请填 0");
   return { stock, placement };
@@ -76,15 +81,16 @@ export function quote(
   r: Rates,
   route: Route,
   fx: number,
+  opts?: { allowPartial?: boolean },
 ) {
   if (!inputSchema.safeParse(p).success || p.discount >= p.price)
     throw Error("检查售价、日期、折扣和包装参数");
-  const { stock, placement } = platform(p, s, r);
+  const { stock, placement } = platform(p, s, r, opts);
   const manual = p.unitFreight?.[route.id];
   const ship =
     typeof manual === "number"
       ? { cost: manual, basis: "手填含附加" }
-      : freight(route, p);
+      : freight(route, p, opts);
   const duty = route.dutyIncluded ? 0 : p.duty / 100;
   const damage = (s.returns * s.writeoff) / 10000;
   const factor = duty + damage;
@@ -98,7 +104,10 @@ export function quote(
   const us = stock.cost + placement + p.platform + p.coupon + p.marketing;
   const vatRate = p.vat ?? s.vat ?? 0;
   const dsfRate = s.dsf ?? 0;
-  const deliveryOpts = s.cep ? { cep: true } : undefined;
+  const deliveryOpts =
+    s.cep || opts?.allowPartial
+      ? { cep: !!s.cep, allowPartial: !!opts?.allowPartial }
+      : undefined;
   const priceSensitive = (price: number) => {
     const net = cents(price - p.discount + p.shipping);
     const vatCost = vatRate > 0 ? (net * vatRate) / (100 + vatRate) : 0;

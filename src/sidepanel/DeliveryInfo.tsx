@@ -58,6 +58,7 @@ type Props = {
   sea?: Row;
   air?: Row;
   derivedDims?: ("l" | "w" | "h")[];
+  estTierLabel?: string;
   onChange: (v: Partial<Input>) => void;
 };
 export function DeliveryInfo({
@@ -71,6 +72,7 @@ export function DeliveryInfo({
   sea,
   air,
   derivedDims = [],
+  estTierLabel,
   onChange,
 }: Props) {
   const meta = MARKETS[market];
@@ -126,7 +128,11 @@ export function DeliveryInfo({
             : d?.chargeBy
               ? " · " + d.chargeBy
               : ""}
-          {derivedDims.length > 0 && !manual ? "（尺寸估算）" : ""}{" "}
+          {estTierLabel && !manual
+            ? `（估算 · ${estTierLabel}）`
+            : derivedDims.length > 0 && !manual
+              ? "（尺寸估算）"
+              : ""}{" "}
           {open ? "▴" : "▾"}
         </span>
       </button>
@@ -292,10 +298,13 @@ export function DeliveryInfo({
                       注：缺包装毛重，暂按体积重估算，若实重更重会增加费用。
                     </>
                   )}
-                  {derivedDims.length > 0 && (
+                  {(derivedDims.length > 0 || estTierLabel) && (
                     <>
                       <br />
-                      注：包装尺寸含按毛重反推的估算边（非真实尺寸），实际尺寸可能改变尺寸档位与配送费。
+                      注：
+                      {derivedDims.length > 0
+                        ? `包装尺寸含按毛重反推的估算边（非真实尺寸${estTierLabel ? `，当前按${estTierLabel}` : ""}），实际尺寸可能改变尺寸档位与配送费。`
+                        : `当前按${estTierLabel}估算商品尺寸档位，可在上方切换标准或手填真实包装尺寸。`}
                     </>
                   )}
                   <br />

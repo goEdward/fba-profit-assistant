@@ -5,6 +5,7 @@ import {
   type UsDeliveryRule,
 } from "../rates";
 import type { Input } from "../storage/model";
+import type { SizeTier } from "./package";
 type Rule = Rates["delivery"][number];
 const ceil = (x: number) => Math.ceil(x - 1e-9);
 export const cents = (x: number) => Math.round(x * 100 + 1e-8) / 100;
@@ -25,6 +26,7 @@ export function size(
   p: Partial<Input>,
   r: SizeRule | Rule,
   allowPartial = false,
+  sizeTier?: SizeTier,
 ) {
   if ("scheme" in r && r.scheme === "eu")
     throw Error("仅支持美国站尺寸分层");
@@ -81,7 +83,11 @@ export function size(
   const partial = hasKg ? undefined : ("缺毛重" as const);
   const fits = (a: number[]) =>
     l <= a[0] + 1e-9 && w <= a[1] + 1e-9 && h <= a[2] + 1e-9;
-  if (fits(r.small) && Math.max(wt, dim) <= r.small[3] + 1e-9)
+  if (
+    sizeTier !== "large" &&
+    fits(r.small) &&
+    Math.max(wt, dim) <= r.small[3] + 1e-9
+  )
     return {
       name: "小标",
       lb: wt,
@@ -242,7 +248,7 @@ export function delivery(
   p: Input,
   rates: Rates,
   price = cents(p.price - p.discount),
-  opts?: { cep?: boolean; allowPartial?: boolean },
+  opts?: { cep?: boolean; allowPartial?: boolean; sizeTier?: SizeTier },
 ): DeliveryResult {
   const r = at(rates.delivery, p.date);
   if (!r) throw Error("配送费表过期或日期未覆盖");
@@ -278,9 +284,12 @@ export function delivery(
       isSpecial = false,
       usedVol = !hasKg;
 
-    const env = dims
-      ? r.envelopes.find((e) => fitsCm(dims, e.maxCm) && unitG <= e.maxG + 1e-6)
-      : undefined;
+    const allowEnvelope = !opts?.sizeTier || opts.sizeTier === "envelope";
+    const allowSmallParcel = opts?.sizeTier !== "large";
+    const env =
+      dims && allowEnvelope
+        ? r.envelopes.find((e) => fitsCm(dims, e.maxCm) && unitG <= e.maxG + 1e-6)
+        : undefined;
     if (env) {
       name = env.name;
       usedLow = band.low;
@@ -288,6 +297,7 @@ export function delivery(
       chargeG = unitG;
       bandLabel = "≤" + fmtG(env.maxG);
     } else if (
+      allowSmallParcel &&
       band.low &&
       r.lowParcels.some((lp) => fits(lp.maxCm) && unitG <= lp.maxG + 1e-6)
     ) {
@@ -309,7 +319,12 @@ export function delivery(
           ? r.apparelParcels
           : r.selectedParcels;
       const sel = isSelected
-        ? selList.find((sp) => fits(sp.maxCm) && unitG <= sp.maxUnitG + 1e-6)
+        ? selList.find(
+            (sp) =>
+              (allowSmallParcel || !sp.name.includes("小包裹")) &&
+              fits(sp.maxCm) &&
+              unitG <= sp.maxUnitG + 1e-6,
+          )
         : undefined;
       if (sel) {
         const steps = Math.max(0, ceil((unitG - 100) / 100));
@@ -323,7 +338,8 @@ export function delivery(
             : ">" + fmtG(upper - 100) + " 至 " + fmtG(upper);
       } else {
         const par = r.parcels.find(
-          (x) =>
+          (x, idx) =>
+            (allowSmallParcel || idx > 0) &&
             fits(x.maxCm) &&
             unitG <= x.maxUnitG + 1e-6 &&
             (dimG === undefined || dimG <= x.maxDimG + 1e-6),
@@ -423,7 +439,7 @@ export function delivery(
       partial,
     };
   }
-  const s = size(p, r, opts?.allowPartial),
+  const s = size(p, r, opts?.allowPartial, opts?.sizeTier),
     t = r[band.kind],
     i = band.column;
   const step = s.bulky >= 0 ? 16 : s.row === 20 ? t.stepOz : s.row < 8 ? 2 : 4;
@@ -496,7 +512,7 @@ export function storage(
   rates: Rates,
   days: number,
   util: number,
-  opts?: { allowPartial?: boolean },
+  opts?: { allowPartial?: boolean; sizeTier?: SizeTier },
 ) {
   if (!days)
     return {
@@ -535,7 +551,7 @@ export function storage(
       const over =
         "scheme" in rule && rule.scheme === "eu"
           ? isEuOversize(p, rule, opts?.allowPartial)
-          : size(p, rule as SizeRule, opts?.allowPartial).bulky >= 0;
+          : size(p, rule as SizeRule, opts?.allowPartial, opts?.sizeTier).bulky >= 0;
       sizes.set(rule, over ? 1 : 0);
     }
     const i = sizes.get(rule)!,
@@ -585,14 +601,14 @@ export function storage(
 export function placementEstimate(
   p: Partial<Input>,
   r: Rates,
-  opts?: { allowPartial?: boolean },
+  opts?: { allowPartial?: boolean; sizeTier?: SizeTier },
 ) {
   if (!p.date) return;
   const rates = at(r.placement, p.date),
     def = at(r.delivery, p.date);
   if (!rates || !def || isEuRule(def)) return;
   try {
-    const tier = size(p, def, opts?.allowPartial);
+    const tier = size(p, def, opts?.allowPartial, opts?.sizeTier);
     if (tier.bulky >= 0) return;
     return (tier.row < 8 ? rates.small : rates.large).find(
       ([lb]) => tier.lb <= lb + 1e-9,
@@ -638,7 +654,7 @@ export function seasonalFees(
   p: Input | undefined,
   rates: Rates,
   date: string,
-  opts?: { cep?: boolean; allowPartial?: boolean },
+  opts?: { cep?: boolean; allowPartial?: boolean; sizeTier?: SizeTier },
 ) {
   return rates.delivery.flatMap((rule) => {
     const boundaries = new Set([rule.from]);

@@ -194,7 +194,7 @@ await wait(25);
 w.document.querySelector("li").textContent =
   "Product Dimensions : 5.04 x 4.61 x 2.24 inches; 4.16 ounces";
 await wait(850);
-assert.equal(find(".packHelp button"), null);
+assert.equal(find(".packHelp > .line button"), null);
 assert.match(find("main").textContent, /长、宽、高、毛重按商品自身规格估算/);
 assert.equal(sea.placeholder, "¥2.84");
 assert.equal(air.placeholder, "¥11.37");
@@ -218,18 +218,18 @@ await wait(35);
 assert(cards().includes("—"));
 assert.match(find("main").textContent, /还缺包装长、宽、高、毛重/);
 assert.equal(find(".packHelp input").value, "");
-find(".packHelp button").click();
+find(".packHelp > .line button").click();
 await wait(40);
 assert.deepEqual(cards(), before);
 // Restoring estimates must keep L/W/H inputs visible and hide the restore button until customized again.
 assert.equal(root.querySelectorAll(".packHelp input").length, 3);
-assert.equal(find(".packHelp button"), null);
+assert.equal(find(".packHelp > .line button"), null);
 assert.equal(find(".packHelp input").value, "12.8016");
 await change(find(".packHelp input"), 20);
-assert.equal(find(".packHelp button")?.textContent, "恢复估算");
-find(".packHelp button").click();
+assert.equal(find(".packHelp > .line button")?.textContent, "恢复估算");
+find(".packHelp > .line button").click();
 await wait(40);
-assert.equal(find(".packHelp button"), null);
+assert.equal(find(".packHelp > .line button"), null);
 assert.equal(root.querySelectorAll(".packHelp input").length, 3);
 assert.equal(find(".packHelp input").value, "12.8016");
 assert.deepEqual(cards(), before);
@@ -655,19 +655,37 @@ const [pL, pW, pH] = root.querySelectorAll(".packHelp input");
 assert.equal(pL.value, "26");
 assert.equal(pW.value, "2");
 assert.equal(pH.value, "18.5");
-assert.equal(find(".packHelp button"), null);
+assert.equal(find(".packHelp > .line button"), null);
 assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 1);
 assert.match(root.querySelector(".packHelp .fieldEstimated").textContent, /高 cm.*非真实估算/);
-assert.match(find(".derivedAlert").textContent, /估算尺寸（非真实）：高（18\.5 cm）.*\/6000/);
-assert.match(find(".miniProduct").textContent, /26×2×18\.5 cm（含估算）/);
+assert.match(find(".derivedAlert").textContent, /估算尺寸（非真实 · 按标准小号（小包裹））：高（18\.5 cm）.*\/6000/);
+assert.match(find(".miniProduct").textContent, /26×2×18\.5 cm（估算 · 标准小号）/);
 assert.match(find(".weightMeta").textContent, /估算体积重 0\.160 kg（\/6000 · 非真实）.*毛重 0\.161 kg.*头程按毛重计费/);
-assert.match(find(".dispatchToggle").textContent, /毛重（尺寸估算）/);
+// Must NOT drop into Envelope (£1.76) by default — defaults to 标准小号 (低价小包裹 £2.75)
+assert.match(find(".dispatchToggle").textContent, /FBA £2\.75.*低价小包裹.*毛重（估算 · 标准小号）/);
+const ukTierBtns = [...root.querySelectorAll(".tierBar button")];
+assert.equal(ukTierBtns.length, 3);
+assert.equal(ukTierBtns[1].getAttribute("aria-pressed"), "true");
+// Switch to 信封标准 -> recalculates as 标准信封 £1.76
+ukTierBtns[0].click();
+await wait(40);
+assert.match(find(".dispatchToggle").textContent, /FBA £1\.76.*标准信封.*（估算 · 信封标准）/);
+assert.equal(find(".packHelp > .line button")?.textContent, "恢复估算");
+// Switch to 标准大号 -> recalculates as 标准包裹
+ukTierBtns[2].click();
+await wait(40);
+assert.match(find(".dispatchToggle").textContent, /标准包裹.*（估算 · 标准大号）/);
+// Restore estimate -> returns to default 标准小号 (低价小包裹 £2.75)
+find(".packHelp > .line button").click();
+await wait(40);
+assert.equal(find(".packHelp > .line button"), null);
+assert.match(find(".dispatchToggle").textContent, /FBA £2\.75.*低价小包裹.*（估算 · 标准小号）/);
 const [, pRail, pAir] = root.querySelectorAll(".trio input");
 assert.equal(pRail.placeholder, "¥4.03");
 assert.equal(pAir.placeholder, "¥7.73");
 // Manually fill height = 30 cm -> real volumetric weight (26*2*30/6000 = 0.260 kg) kicks in immediately.
 await change(pH, 30);
-assert.equal(find(".packHelp button")?.textContent, "恢复估算");
+assert.equal(find(".packHelp > .line button")?.textContent, "恢复估算");
 assert.equal(root.querySelectorAll(".packHelp input").length, 3);
 assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 0);
 assert.equal(find(".derivedAlert"), null);
@@ -675,9 +693,9 @@ assert.match(find(".weightMeta").textContent, /体积重 0\.260 kg（\/6000）.*
 assert.equal(pRail.placeholder, "¥6.50");
 assert.equal(pAir.placeholder, "¥12.48");
 // Restore estimate -> clears manual H, keeps L/W/derived H open, reverts to derived non-real H and gross weight.
-find(".packHelp button").click();
+find(".packHelp > .line button").click();
 await wait(40);
-assert.equal(find(".packHelp button"), null);
+assert.equal(find(".packHelp > .line button"), null);
 assert.equal(root.querySelectorAll(".packHelp input").length, 3);
 assert.equal(pL.value, "26");
 assert.equal(pW.value, "2");
@@ -689,7 +707,7 @@ find("[title=关闭浮窗]").click();
 await wait(30);
 ukPartial.close();
 
-// Weight-only (0 dims, 500 g, /6000): derives all 3 sides (14.4×14.4×14.4) and dynamically re-derives remaining sides when user enters 1 edge.
+// Weight-only (0 dims, 500 g, /6000): defaults to 标准小号 (15.8×15.8×12), switchable to 信封标准 / 标准大号.
 const { window: deWeightOnly } = new JSDOM(
   `<input id=ASIN value="B0DE500001"><h1 id=productTitle>Weight Only Item</h1>
 <div id=wayfinding-breadcrumbs_feature_div><a>Küche, Haushalt &amp; Wohnen</a><a>Aufbewahren &amp; Ordnen</a></div>
@@ -733,20 +751,92 @@ connect(deWeightOnly);
 deWeightOnly.eval(readFileSync("dist/floating.js", "utf8"));
 await wait(300);
 const [dL, dW, dH] = root.querySelectorAll(".packHelp input");
+assert.equal(dL.value, "15.8");
+assert.equal(dW.value, "15.8");
+assert.equal(dH.value, "12");
+assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 3);
+assert.match(find(".derivedAlert").textContent, /按标准小号（小包裹）.*长、宽、高（15\.8×15\.8×12 cm）/);
+assert.match(find(".dispatchToggle").textContent, /小包裹/);
+const deTierBtns = [...root.querySelectorAll(".tierBar button")];
+deTierBtns[2].click(); // 标准大号 -> 14.4×14.4×14.4
+await wait(40);
 assert.equal(dL.value, "14.4");
 assert.equal(dW.value, "14.4");
 assert.equal(dH.value, "14.4");
-assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 3);
-assert.match(find(".derivedAlert").textContent, /长、宽、高（14\.4×14\.4×14\.4 cm）/);
+assert.match(find(".dispatchToggle").textContent, /标准包裹/);
+deTierBtns[0].click(); // 信封标准 -> 22.4×22.3×6
+await wait(40);
+assert.equal(dL.value, "22.4");
+assert.equal(dW.value, "22.3");
+assert.equal(dH.value, "6");
+assert.match(find(".dispatchToggle").textContent, /超大信封/);
+deTierBtns[1].click(); // back to 标准小号
+await wait(40);
 await change(dL, 30);
 assert.equal(dL.value, "30");
-assert.equal(dW.value, "9.9");
+assert.equal(dW.value, "10.1");
 assert.equal(dH.value, "9.9");
 assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 2);
-assert.equal(find(".packHelp button")?.textContent, "恢复估算");
+assert.equal(find(".packHelp > .line button")?.textContent, "恢复估算");
 find("[title=关闭浮窗]").click();
 await wait(30);
 deWeightOnly.close();
+
+// US thin 2D item (25×1.5×?, 200 g): must default to 标准大号 (大标), NOT 小标; user can switch to 标准小号 (小标).
+const { window: usThin } = new JSDOM(
+  `<input id=ASIN value="B0US200001"><h1 id=productTitle>US Thin 2D Item</h1>
+<div id=wayfinding-breadcrumbs_feature_div><a>Home &amp; Kitchen</a><a>Kitchen &amp; Dining</a></div>
+<div id=corePrice_feature_div><span class="a-price apex-pricetopay-value"><span class=a-offscreen>$19.99</span></span></div>
+<table id=prodDetails><tr><th>Product Dimensions</th><td>25L x 1.5W cm</td></tr><tr><th>Item Weight</th><td>200 g</td></tr></table>`,
+  {
+    url: "https://www.amazon.com/dp/B0US200001",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  },
+);
+const usThinAttach = usThin.Element.prototype.attachShadow;
+usThin.Element.prototype.attachShadow = function (...args) {
+  return (root = usThinAttach.apply(this, args));
+};
+const usThinStore = {};
+usThin.chrome = {
+  runtime: {
+    id: "test",
+    sendMessage: async (m) => {
+      if (m.kind === "fx")
+        return { base: "USD", quote: "CNY", date: "2026-12-20", rate: 7.2, updated: Date.now() };
+      if (m.kind === "rates") return {};
+      if (m.kind === "change") return { ok: true };
+      return null;
+    },
+  },
+  storage: {
+    local: {
+      get: async (k) => {
+        if (typeof k === "string") return { [k]: usThinStore[k] };
+        const out = {};
+        for (const key of k) if (key in usThinStore) out[key] = usThinStore[key];
+        return out;
+      },
+      set: async (v) => Object.assign(usThinStore, v),
+    },
+  },
+};
+connect(usThin);
+usThin.eval(readFileSync("dist/floating.js", "utf8"));
+await wait(300);
+const usTierBtns = [...root.querySelectorAll(".tierBar button")];
+assert.equal(usTierBtns.length, 2);
+assert.equal(usTierBtns[1].getAttribute("aria-pressed"), "true");
+assert.match(find(".dispatchToggle").textContent, /大标.*（估算 · 标准大号）/);
+usTierBtns[0].click(); // switch to 标准小号 (小标)
+await wait(40);
+assert.match(find(".dispatchToggle").textContent, /小标.*（估算 · 标准小号）/);
+const [, , usH] = root.querySelectorAll(".packHelp input");
+assert.equal(usH.value, "31.9");
+find("[title=关闭浮窗]").click();
+await wait(30);
+usThin.close();
 
 console.log(
   "FR preview + DE/UK floating bundle OK: currency mismatch guard, EUR/GBP fees, VAT, UK DSF, zero placement, partial dims & non-collapsing pack inputs.",

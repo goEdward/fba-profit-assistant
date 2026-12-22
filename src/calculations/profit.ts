@@ -13,6 +13,7 @@ import {
   placementEstimate,
 } from "./fees";
 import { freight } from "./freight";
+import type { SizeTier } from "./package";
 export const exchange = (usd: number, rate: number) => {
   if (!(rate > 0) || !Number.isFinite(rate) || !Number.isFinite(usd))
     throw Error("汇率或金额无效");
@@ -62,7 +63,7 @@ export function platform(
   p: Input,
   s: Settings,
   r: Rates,
-  opts?: { allowPartial?: boolean },
+  opts?: { allowPartial?: boolean; sizeTier?: SizeTier },
 ) {
   const stock =
     p.storage === undefined
@@ -81,7 +82,7 @@ export function quote(
   r: Rates,
   route: Route,
   fx: number,
-  opts?: { allowPartial?: boolean },
+  opts?: { allowPartial?: boolean; sizeTier?: SizeTier },
 ) {
   if (!inputSchema.safeParse(p).success || p.discount >= p.price)
     throw Error("检查售价、日期、折扣和包装参数");
@@ -105,8 +106,12 @@ export function quote(
   const vatRate = p.vat ?? s.vat ?? 0;
   const dsfRate = s.dsf ?? 0;
   const deliveryOpts =
-    s.cep || opts?.allowPartial
-      ? { cep: !!s.cep, allowPartial: !!opts?.allowPartial }
+    s.cep || opts?.allowPartial || opts?.sizeTier
+      ? {
+          cep: !!s.cep,
+          allowPartial: !!opts?.allowPartial,
+          sizeTier: opts?.sizeTier,
+        }
       : undefined;
   const priceSensitive = (price: number) => {
     const net = cents(price - p.discount + p.shipping);

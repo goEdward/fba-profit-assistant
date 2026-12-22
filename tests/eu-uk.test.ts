@@ -12,7 +12,11 @@ import {
   weightBand,
 } from "../src/calculations/fees";
 import { freight } from "../src/calculations/freight";
-import { fillMissingDimsFromWeight } from "../src/calculations/package";
+import {
+  fillMissingDimsFromWeight,
+  getSizeTierOptions,
+  resolveEstimatedTier,
+} from "../src/calculations/package";
 import { quote } from "../src/calculations/profit";
 import { base, defaults, settingsKey, type Input } from "../src/storage/model";
 import { fxKey } from "../src/storage/fx";
@@ -590,7 +594,7 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
     expect(qD.cap(30)).toBeGreaterThan(0);
   });
 
-  it("auto-fills 1..3 missing dimensions from gross weight with volumetric weight strictly < gross weight (/6000)", () => {
+  it("auto-fills 1..3 missing dimensions maximizing volume < gross weight (/6000) within tier bounds", () => {
     // 2 known edges (B01J6RN7KW: 26×2×?, 161 g, /6000)
     const oneMissing = fillMissingDimsFromWeight({ l: 26, w: 2, kg: 0.161 }, 6000);
     expect(oneMissing.derived).toEqual(["h"]);
@@ -599,20 +603,34 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
     expect(oneMissing.pack.h).toBe(18.5);
     expect((26 * 2 * oneMissing.pack.h!) / 6000).toBeLessThan(0.161);
 
-    // 1 known edge (l = 30, 500 g, /6000)
+    // 1 known edge (l = 30, 500 g, /6000) maximizes volume (30*10.1*9.9 = 2999.7 < 3000)
     const twoMissing = fillMissingDimsFromWeight({ l: 30, kg: 0.5 }, 6000);
     expect(twoMissing.derived).toEqual(["w", "h"]);
-    expect(twoMissing.pack.w).toBe(9.9);
+    expect(twoMissing.pack.w).toBe(10.1);
     expect(twoMissing.pack.h).toBe(9.9);
     expect((30 * twoMissing.pack.w! * twoMissing.pack.h!) / 6000).toBeLessThan(0.5);
+    expect(30 * twoMissing.pack.w! * twoMissing.pack.h!).toBeGreaterThan(2990);
 
-    // 0 known edges (500 g, default /6000)
-    const allMissing = fillMissingDimsFromWeight({ kg: 0.5 });
+    // 0 known edges (500 g, default /6000) bounded to EU Small Parcel [35,25,12]
+    const euSmall = fillMissingDimsFromWeight({ kg: 0.5 }, 6000, [35, 25, 12]);
+    expect(euSmall.derived).toEqual(["l", "w", "h"]);
+    expect(euSmall.pack).toMatchObject({ l: 15.8, w: 15.8, h: 12 });
+    expect((15.8 * 15.8 * 12) / 6000).toBeLessThan(0.5);
+
+    // 0 known edges (500 g) bounded to EU Envelope [33,23,6]
+    const euEnv = fillMissingDimsFromWeight({ kg: 0.5 }, 6000, [33, 23, 6]);
+    expect(euEnv.pack).toMatchObject({ l: 22.4, w: 22.3, h: 6 });
+    expect((22.4 * 22.3 * 6) / 6000).toBeLessThan(0.5);
+
+    // 0 known edges (500 g) bounded to EU Standard Parcel [45,34,26]
+    const allMissing = fillMissingDimsFromWeight({ kg: 0.5 }, 6000, [45, 34, 26]);
     expect(allMissing.derived).toEqual(["l", "w", "h"]);
-    expect(allMissing.pack.l).toBe(14.4);
-    expect(allMissing.pack.w).toBe(14.4);
-    expect(allMissing.pack.h).toBe(14.4);
+    expect(allMissing.pack).toMatchObject({ l: 14.4, w: 14.4, h: 14.4 });
     expect((14.4 ** 3) / 6000).toBeLessThan(0.5);
+
+    // Exact box volume tie (1.75 kg * 6000 = 10500 = 35*25*12) nudges down strictly < kg
+    const boxTie = fillMissingDimsFromWeight({ kg: 1.75 }, 6000, [35, 25, 12]);
+    expect((boxTie.pack.l! * boxTie.pack.w! * boxTie.pack.h!) / 6000).toBeLessThan(1.75);
 
     // Exact boundary stays strictly less than gross weight
     const exactBoundary = fillMissingDimsFromWeight({ l: 10, w: 10, kg: 0.2 }, 6000);
@@ -623,5 +641,83 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
     // Full dims untouched
     const complete = fillMissingDimsFromWeight({ l: 20, w: 15, h: 10, kg: 0.5 }, 6000);
     expect(complete.derived).toEqual([]);
+  });
+
+  it("never defaults estimated dims to Envelope (DE/UK) or Small Standard (US) and lets user pick tier", () => {
+    const ukRule = builtinFor("UK").delivery[1];
+    const usRule = builtinFor("US").delivery[1];
+
+    // UK B01J6RN7KW (26×2×?, 161 g): default is small (小包裹), NOT envelope!
+    const ukOpts = getSizeTierOptions({ l: 26, w: 2, kg: 0.161 }, ukRule);
+    expect(ukOpts.map((o) => [o.id, o.disabled])).toEqual([
+      ["envelope", false],
+      ["small", false],
+      ["large", false],
+    ]);
+    expect(resolveEstimatedTier(ukOpts, undefined, ukRule)).toBe("small");
+    expect(resolveEstimatedTier(ukOpts, "envelope", ukRule)).toBe("envelope");
+    expect(resolveEstimatedTier(ukOpts, "large", ukRule)).toBe("large");
+
+    const ukBase = {
+      ...base("UK"),
+      date: "2026-12-20",
+      price: 6.32,
+      cat: "厨房用品",
+      l: 26,
+      w: 2,
+      h: 18.5,
+      kg: 0.161,
+    };
+    const ukSmall = delivery(ukBase, builtinFor("UK"), undefined, {
+      sizeTier: "small",
+    });
+    expect(ukSmall.name).toBe("低价小包裹");
+    expect(ukSmall.total).toBe(2.75);
+
+    const ukEnv = delivery(ukBase, builtinFor("UK"), undefined, {
+      sizeTier: "envelope",
+    });
+    expect(ukEnv.name).toBe("标准信封");
+    expect(ukEnv.total).toBe(1.76);
+
+    const ukLarge = delivery(ukBase, builtinFor("UK"), undefined, {
+      sizeTier: "large",
+    });
+    expect(ukLarge.name).toBe("标准包裹");
+    expect(ukLarge.total).toBeGreaterThan(ukSmall.total);
+
+    // US thin missing-height item (25×1.5×?, 200 g): default is large (大标), NOT small (小标)!
+    const usOpts = getSizeTierOptions({ l: 25, w: 1.5, kg: 0.2 }, usRule);
+    expect(usOpts.map((o) => [o.id, o.disabled])).toEqual([
+      ["small", false],
+      ["large", false],
+    ]);
+    expect(resolveEstimatedTier(usOpts, undefined, usRule)).toBe("large");
+    expect(resolveEstimatedTier(usOpts, "small", usRule)).toBe("small");
+
+    const usBase = {
+      ...base("US"),
+      date: "2026-12-20",
+      price: 19.99,
+      cat: "家居用品",
+      l: 25,
+      w: 1.5,
+      h: 20,
+      kg: 0.2,
+    };
+    const usLarge = delivery(usBase, builtinFor("US"), undefined, {
+      sizeTier: "large",
+    });
+    const usSmall = delivery(usBase, builtinFor("US"), undefined, {
+      sizeTier: "small",
+    });
+    expect(usLarge.name).toBe("大标");
+    expect(usSmall.name).toBe("小标");
+    expect(usLarge.total).toBeGreaterThan(usSmall.total);
+    expect(
+      placementEstimate(usBase, builtinFor("US"), { sizeTier: "large" }),
+    ).toBeGreaterThan(
+      placementEstimate(usBase, builtinFor("US"), { sizeTier: "small" })!,
+    );
   });
 });

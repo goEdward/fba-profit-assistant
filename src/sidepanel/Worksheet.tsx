@@ -2,6 +2,8 @@ import { commit, watch } from "../storage/changes";
 import {
   autoEstimateEnabled,
   fillMissingDimsFromWeight,
+  getSizeTierOptions,
+  resolveEstimatedTier,
   resolvePack,
 } from "../calculations/package";
 import { SeasonList } from "./Seasons";
@@ -284,9 +286,26 @@ export function Worksheet({
   const deriveDivisor = routeDivisors.length
     ? Math.min(...routeDivisors)
     : 6000;
+  const hasApproxDims = autoSpecs.some(
+    (k) => k === "l" || k === "w" || k === "h",
+  );
+  const missingRawDims = (["l", "w", "h"] as const).some(
+    (k) => !(rawPack[k] && rawPack[k]! > 0),
+  );
+  const willDeriveDims = missingRawDims && !!(rawPack.kg && rawPack.kg > 0);
+  const isEstimatedDims = willDeriveDims || hasApproxDims;
+  const tierOptions = isEstimatedDims ? getSizeTierOptions(rawPack, rule) : [];
+  const activeEstTier = isEstimatedDims
+    ? resolveEstimatedTier(tierOptions, patch.estTier, rule)
+    : undefined;
+  const activeTierOpt = tierOptions.find((o) => o.id === activeEstTier);
+  const activeTierName = activeTierOpt
+    ? `${activeTierOpt.label}（${activeTierOpt.sublabel}）`
+    : "大件";
   const { pack, derived: derivedDims } = fillMissingDimsFromWeight(
     rawPack,
     deriveDivisor,
+    activeTierOpt?.maxCm,
   );
   const values = {
     ...base(market),
@@ -308,7 +327,7 @@ export function Worksheet({
     .filter(Boolean)
     .join("×");
   const derivedNote = derivedDims.length
-    ? `估算尺寸（非真实）：${derivedFieldNames}（${derivedDimValues} cm）为按毛重反推补齐（按 /${deriveDivisor} 使体积重＜毛重），并非真实尺寸，请手动核对完善。`
+    ? `估算尺寸（非真实 · 按${activeTierName}）：${derivedFieldNames}（${derivedDimValues} cm）为按毛重反推补齐（按 /${deriveDivisor} 体积重＜毛重且体积尽可能大），并非真实尺寸，请手动核对完善。`
     : "";
   const hasFullDims = !!(
     values.l &&
@@ -329,13 +348,23 @@ export function Worksheet({
       : partialMode === "缺毛重"
         ? "缺包装毛重：已暂按体积重估算头程与 FBA（若实重更重会增加费用），补齐毛重后自动重算。"
         : "";
-  const calcOpts = partialMode ? { allowPartial: true } : undefined;
+  const calcOpts =
+    partialMode || activeEstTier
+      ? {
+          allowPartial: !!partialMode,
+          sizeTier: activeEstTier,
+        }
+      : undefined;
   const parsed = inputSchema.safeParse(values);
   const p = parsed.data;
   const validSettings = settingsSchema.safeParse(s);
   const deliveryOpts =
-    s.cep || partialMode
-      ? { cep: !!s.cep, allowPartial: !!partialMode }
+    s.cep || partialMode || activeEstTier
+      ? {
+          cep: !!s.cep,
+          allowPartial: !!partialMode,
+          sizeTier: activeEstTier,
+        }
       : undefined;
   const autoPlacement = meta.hasPlacement
     ? placementEstimate(values, r, calcOpts)
@@ -492,6 +521,7 @@ export function Worksheet({
     usd(fbaAmount) +
     "\n" +
     (derivedNote ? "⚠ " + derivedNote + "\n" : "") +
+    (!derivedNote && isEstimatedDims ? "估算标准：" + activeTierName + "\n" : "") +
     (partialNote ? "备注：" + partialNote + "\n" : "") +
     (estimatedFields ? estimatedFields + "按商品自身规格估算 · " : "") +
     (meta.hasPlacement
@@ -1048,9 +1078,10 @@ export function Worksheet({
       />
     </label>
   );
-  const hasManualPack = (["l", "w", "h", "kg"] as const).some(
-    (k) => patch[k] !== undefined && !patch.approx?.includes(k),
-  );
+  const hasManualPack =
+    (["l", "w", "h", "kg"] as const).some(
+      (k) => patch[k] !== undefined && !patch.approx?.includes(k),
+    ) || patch.estTier !== undefined;
   const canRestorePack = !!x && (hasManualPack || available.length > 0);
   const restorePack = canRestorePack && (
     <button
@@ -1059,7 +1090,7 @@ export function Worksheet({
         available.length > 0
           ? "恢复按页面/商品自身规格估算：" +
             available.map((k) => specNames[k]).join("、")
-          : "清除自定义尺寸与毛重，恢复页面识别/估算值"
+          : "清除自定义尺寸、毛重与档位，恢复页面识别/默认估算"
       }
       onClick={() => {
         const nextItemEstimate =
@@ -1073,6 +1104,7 @@ export function Worksheet({
           w: undefined,
           h: undefined,
           kg: undefined,
+          estTier: undefined,
           approx: [],
           itemEstimate: nextItemEstimate,
         });
@@ -1080,6 +1112,37 @@ export function Worksheet({
     >
       恢复估算
     </button>
+  );
+  const tierBar = isEstimatedDims && tierOptions.length > 0 && (
+    <div className="tierBar" role="group" aria-label="估算尺寸标准">
+      <span className="tierTitle">
+        {derivedDims.length > 0 ? "估算标准" : "估算档位"}
+      </span>
+      {tierOptions.every((o) => o.disabled) ? (
+        <span className="tierOver">已超标准上限 · 按大件计费</span>
+      ) : (
+        <div className="tierBtns">
+          {tierOptions.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={activeEstTier === opt.id ? "active" : undefined}
+              aria-pressed={activeEstTier === opt.id}
+              disabled={opt.disabled}
+              title={
+                opt.disabled
+                  ? opt.reason
+                  : `${opt.label}（${opt.sublabel} · ≤${opt.limitText}）`
+              }
+              onClick={() => edit({ estTier: opt.id })}
+            >
+              <span>{opt.label}</span>
+              <small>{opt.sublabel}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
   const stopEstimate = (
     <button
@@ -1111,6 +1174,7 @@ export function Worksheet({
       sea={sea}
       air={air}
       derivedDims={derivedDims}
+      estTierLabel={isEstimatedDims ? (activeTierOpt?.label ?? "大件") : undefined}
       onChange={edit}
     />
   );
@@ -1153,11 +1217,14 @@ export function Worksheet({
           <div>
             <div className="line">
               <Copy text={x?.asin ?? ""}>{x?.asin ?? "手动测算"} ⧉</Copy>
-              <small className={derivedDims.length ? "dimEstimated" : undefined}>
+              <small className={isEstimatedDims ? "dimEstimated" : undefined}>
                 {[values.l, values.w, values.h]
                   .map((n) => (n ? +n.toFixed(2) : "—"))
                   .join("×")}{" "}
-                cm{derivedDims.length ? "（含估算）" : ""}
+                cm
+                {isEstimatedDims
+                  ? `（估算 · ${activeTierOpt?.label ?? "大件"}）`
+                  : ""}
               </small>
             </div>
             <div className="sub" title={x?.title}>
@@ -1206,6 +1273,7 @@ export function Worksheet({
             {field("w")}
             {field("h")}
           </div>
+          {tierBar}
         </div>
         {derivedNote && <p className="alert derivedAlert">⚠ {derivedNote}</p>}
         {!!values.approx.length && (
@@ -1406,6 +1474,7 @@ export function Worksheet({
           {field("h")}
           {field("kg")}
         </div>
+        {tierBar}
         {derivedNote && <p className="alert derivedAlert">⚠ {derivedNote}</p>}
         {!!values.approx.length && (
           <p className="alert">

@@ -201,6 +201,7 @@ export const inputSchema = z.strictObject({
   placement: amount.optional(),
   vat: percent.optional(),
   itemEstimate: z.boolean().optional(),
+  estTier: z.enum(["envelope", "small", "large"]).optional(),
   approx: z.array(z.string()),
 });
 export type Input = z.infer<typeof inputSchema>;

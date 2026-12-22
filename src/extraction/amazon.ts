@@ -31,14 +31,20 @@ export function extract(doc: Document = document, href?: string) {
   const id = (s?: string | null) =>
     s && /^[A-Z0-9]{10}$/i.test(s) ? s.toUpperCase() : "";
   // Hidden ASIN inputs are normal. Check the purchase container instead.
+  const collapsibleSpec =
+    ".a-expander-content,.a-expander-section-content,.voyager-ns-desktop-expander-container,#voyager-ns-desktop-side-sheet-container";
   const hidden = (node: Element | null, allowExpander = false) => {
+    const inSheet =
+      allowExpander &&
+      !!node?.closest("#voyager-ns-desktop-side-sheet-container");
     for (let el = node; el; el = el.parentElement) {
+      if (allowExpander && el.matches(collapsibleSpec)) continue;
       if (el.matches("[hidden],.aok-hidden,.a-hidden")) return true;
-      if (allowExpander && el.matches(".a-expander-content")) continue;
       const css = doc.defaultView?.getComputedStyle(el);
       if (
         css &&
-        (css.display === "none" || /^(hidden|collapse)$/.test(css.visibility))
+        (css.display === "none" ||
+          (!inSheet && /^(hidden|collapse)$/.test(css.visibility)))
       )
         return true;
     }
@@ -403,7 +409,7 @@ export function extract(doc: Document = document, href?: string) {
       .toLowerCase();
     if (market === "DE" || market === "UK") {
       if (
-        /^(?:verpackungsabmessungen|verpackungsmaße|paketabmessungen|abmessungen des pakets|parcel dimensions|boxed-product dimensions)(?:\s+[ldwhbt]\s*[x×]\s*[ldwhbt](?:\s*[x×]\s*[ldwhbt])?)?$/.test(
+        /^(?:verpackungsabmessungen|verpackungsmaße|paketabmessungen|paketmaße|abmessungen des pakets|abmessungen der verpackung|parcel dimensions|boxed-product dimensions)(?:\s+(?:th|[ldwhbt])\s*[x×]\s*(?:th|[ldwhbt])(?:\s*[x×]\s*(?:th|[ldwhbt]))?)?$/.test(
           k,
         )
       )
@@ -415,7 +421,7 @@ export function extract(doc: Document = document, href?: string) {
       )
         k = "package weight";
       if (
-        /^(?:produktabmessungen|artikelabmessungen|größe und\/oder gewicht)(?:\s+[ldwhbt]\s*[x×]\s*[ldwhbt](?:\s*[x×]\s*[ldwhbt])?)?$/.test(
+        /^(?:produktabmessungen|produktmaße|artikelabmessungen|artikelmaße|abmessungen des artikels|abmessungen des produkts|abmessungen|größe und\/oder gewicht)(?:\s+(?:th|[ldwhbt])\s*[x×]\s*(?:th|[ldwhbt])(?:\s*[x×]\s*(?:th|[ldwhbt]))?)?$/.test(
           k,
         )
       )
@@ -426,17 +432,19 @@ export function extract(doc: Document = document, href?: string) {
         .replace(/\b(?:kilogramm|kilogrammes?)\b/gi, "kg")
         .replace(/\b(?:gramm|grammes?)\b/gi, "g")
         .replace(/\b(?:zentimeter|centimetres?)\b/gi, "cm")
-        .replace(/\b(?:millimeter|millimetres?)\b/gi, "mm");
+        .replace(/\b(?:millimeter|millimetres?)\b/gi, "mm")
+        .replace(/\b(?:metern?|metres?)\b/gi, "m");
     }
-    const dimSuffix = "(?: [ldwhbt] ?[x×] ?[ldwhbt](?: ?[x×] ?[ldwhbt])?)?";
+    const dimSuffix =
+      "(?: (?:th|[ldwhbt]) ?[x×] ?(?:th|[ldwhbt])(?: ?[x×] ?(?:th|[ldwhbt]))?)?";
     const pkg = new RegExp(
       `^(?:item )?(?:package|packaging|shipping) (?:dimensions${dimSuffix}|weight)$`,
     ).test(k);
     if (
       !pkg &&
-      !new RegExp(`^(?:product|item) (?:dimensions${dimSuffix}|weight)$`).test(
-        k,
-      )
+      !new RegExp(
+        `^(?:(?:product|item)(?: display)? (?:dimensions${dimSuffix}|weight)|(?:overall |assembled )?dimensions${dimSuffix})$`,
+      ).test(k)
     )
       return;
     const put = (name: string, value?: number, replace = false) => {
@@ -452,26 +460,43 @@ export function extract(doc: Document = document, href?: string) {
       }
     };
     if (k.includes("weight")) return put(pkg ? "kg" : "itemKg", weight(v, pkg));
-    const unitScale = (u: string) =>
-      /^c/i.test(u) ? 1 : /^m/i.test(u) ? 0.1 : 2.54;
+    const unitScale = (u: string) => {
+      const t = u.toLowerCase();
+      if (t.startsWith("cm") || t.startsWith("centimet")) return 1;
+      if (t.startsWith("mm") || t.startsWith("millimet")) return 0.1;
+      if (t === "m" || t.startsWith("met")) return 100;
+      if (t === "ft" || t.startsWith("f") || /^['′’]$/.test(t)) return 30.48;
+      return 2.54;
+    };
+    const qMark = `["″”'′’]`;
+    const axis = `(?:th|[ldwhbt])`;
+    const unitWord = `(?:inches|inch|in\\b|feet|foot|ft\\b|cm|centimet(?:er|re)s?|mm|millimet(?:er|re)s?|met(?:er|re)s?|m\\b)`;
+    const sidePat = `(\\d+(?:\\.\\d+)?)\\s*(?:(${qMark})\\s*${axis}?|${axis})?`;
+    const tailPat = `(\\d+(?:\\.\\d+)?)\\s*(?:${axis}?\\s*(${unitWord})|(${qMark})(?:\\s*${axis})?)(?=\\s*(?:;|$|\\())`;
     const m3 = v.match(
-      /^(\d+(?:\.\d+)?)\s*(?:["″]\s*(?:th|[ldwhbt])?|(?:th|[ldwhbt]))?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:["″]\s*(?:th|[ldwhbt])?|(?:th|[ldwhbt]))?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:(?:th|[ldwhbt])?\s*(inches|inch|in\b|cm|centimet(?:er|re)s?|mm|millimet(?:er|re)s?)|(["″])(?:\s*(?:th|[ldwhbt]))?)/i,
+      new RegExp(`^${sidePat}\\s*[×x]\\s*${sidePat}\\s*[×x]\\s*${tailPat}`, "i"),
     );
     if (m3) {
-      const scale = unitScale(m3[4] || m3[5]);
+      const shared = m3[6] || m3[7];
+      const scales = [
+        unitScale(m3[2] || shared),
+        unitScale(m3[4] || shared),
+        unitScale(shared),
+      ];
+      const nums = [+m3[1], +m3[3], +m3[5]];
       const hKey = pkg ? "h" : "itemh";
       const upgradePartial = !specs[hKey];
       ["l", "w", "h"].forEach((a, i) =>
-        put(pkg ? a : "item" + a, +m3[i + 1] * scale, upgradePartial),
+        put(pkg ? a : "item" + a, nums[i] * scales[i], upgradePartial),
       );
     } else {
-      const m2 = v.match(
-        /^(\d+(?:\.\d+)?)\s*(?:["″]\s*(?:th|[ldwhbt])?|(?:th|[ldwhbt]))?\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:(?:th|[ldwhbt])?\s*(inches|inch|in\b|cm|centimet(?:er|re)s?|mm|millimet(?:er|re)s?)|(["″])(?:\s*(?:th|[ldwhbt]))?)/i,
-      );
+      const m2 = v.match(new RegExp(`^${sidePat}\\s*[×x]\\s*${tailPat}`, "i"));
       if (m2) {
-        const scale = unitScale(m2[3] || m2[4]);
+        const shared = m2[4] || m2[5];
+        const scales = [unitScale(m2[2] || shared), unitScale(shared)];
+        const nums = [+m2[1], +m2[3]];
         ["l", "w"].forEach((a, i) =>
-          put(pkg ? a : "item" + a, +m2[i + 1] * scale),
+          put(pkg ? a : "item" + a, nums[i] * scales[i]),
         );
       }
     }
@@ -479,7 +504,7 @@ export function extract(doc: Document = document, href?: string) {
       put(pkg ? "kg" : "itemKg", weight(v.slice(v.indexOf(";") + 1), pkg));
   }
   for (const row of doc.querySelectorAll(
-    "#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_techSpec_section_1 tr,#productDetails_techSpec_section_2 tr,#productDetailsTable tr,#prodDetails tr,#technicalSpecifications_section_1 tr,#productOverview_feature_div tr",
+    "#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_detailBullets_sections2 tr,#productDetails_techSpec_section_1 tr,#productDetails_techSpec_section_2 tr,#productDetailsTable tr,#prodDetails tr,#technicalSpecifications_section_1 tr,#technicalSpecifications_section_2 tr,#productOverview_feature_div tr,#voyagerNorthstarBTF tr,#voyagerAccordian_feature_div tr,#voyager-ns-desktop-side-sheet-container tr",
   )) {
     const cells = row.querySelectorAll("th,td");
     if (
@@ -492,6 +517,18 @@ export function extract(doc: Document = document, href?: string) {
         clean(cells[1].textContent),
         "详情表",
         cells[1],
+      );
+  }
+  for (const fact of doc.querySelectorAll(
+    "#productFactsDesktop_feature_div .product-facts-detail",
+  )) {
+    const cols = fact.querySelectorAll(".a-col-left,.a-col-right");
+    if (cols.length === 2 && !hidden(cols[0], true) && !hidden(cols[1], true))
+      read(
+        clean(cols[0].textContent),
+        clean(cols[1].textContent),
+        "商品参数",
+        cols[1],
       );
   }
   for (const li of doc.querySelectorAll(
@@ -513,7 +550,7 @@ export function extract(doc: Document = document, href?: string) {
   const bsr: string[] = [];
   if (market === "US" || market === "DE" || market === "UK") {
     for (const node of doc.querySelectorAll(
-      "#SalesRank,#detailBulletsWrapper_feature_div li,#detailBullets_feature_div li,#detail-bullets li,#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_techSpec_section_1 tr,#productDetailsTable tr,#prodDetails tr",
+      "#SalesRank,#detailBulletsWrapper_feature_div li,#detailBullets_feature_div li,#detail-bullets li,#productDetails_feature_div tr,#productDetails_detailBullets_sections1 tr,#productDetails_detailBullets_sections2 tr,#productDetails_techSpec_section_1 tr,#productDetailsTable tr,#prodDetails tr,#voyagerNorthstarBTF tr,#voyagerAccordian_feature_div tr,#voyager-ns-desktop-side-sheet-container tr",
     )) {
       const rank = clean(node.textContent);
       const isRankRow =

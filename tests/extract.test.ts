@@ -425,3 +425,102 @@ it("支持通过 DOMParser/显式 URL 解析子体 HTML 并合并未刷新的变
   )!;
   expect(mergeRefreshedVariant(guarded, wrong).specs.kg).toBeUndefined();
 });
+it("支持 Product information 折叠 Measurements 与 Product details Voyager Northstar 布局及米/英尺单位", () => {
+  // 1) Product information -> Measurements (collapsed .a-expander-content) with 23"L x 23"W x 23"H
+  const infoDoc = doc(
+    `<div id="prodDetails">
+       <div id="productDetails_expanderSectionTables">
+         <div class="a-expander-content a-expander-extend-content" style="display:none">
+           <table class="prodDetTable">
+             <tr><th>Item Dimensions L x W x H</th><td>23"L x 23"W x 23"H</td></tr>
+             <tr><th>Item Weight</th><td>5.9 ounces</td></tr>
+           </table>
+         </div>
+       </div>
+     </div>`,
+  );
+  const info = extract(infoDoc)!;
+  expect(info.specs.iteml).toBeCloseTo(23 * 2.54, 4);
+  expect(info.specs.itemw).toBeCloseTo(23 * 2.54, 4);
+  expect(info.specs.itemh).toBeCloseTo(23 * 2.54, 4);
+  expect(info.specs.itemKg).toBeCloseTo((5.9 / 16) * 0.45359237, 6);
+
+  // 2) Product details (Voyager Northstar BTF + Side Sheet with .aok-hidden & inherited visibility:hidden)
+  const fashionDoc = doc(
+    `<div id="voyagerNorthstarBTF">
+       <div class="voyager-ns-desktop-expander-container aok-hidden">
+         <div id="item_details">
+           <table class="voyager-ns-desktop-table">
+             <tr><th>Item Weight</th><td>2.4 ounces</td></tr>
+             <tr><th>Best Sellers Rank</th><td>#1 in Clothing, Shoes &amp; Jewelry (See Top 100 in Clothing, Shoes &amp; Jewelry) #1 in Men's Skullies &amp; Beanies</td></tr>
+           </table>
+         </div>
+       </div>
+     </div>
+     <div id="voyager-ns-desktop-side-sheet-container" class="a-section aok-hidden" style="visibility:hidden">
+       <table class="prodDetTable">
+         <tr><th>Item Dimensions</th><td>7.87 x 7.87 x 1.97 inches</td></tr>
+         <tr hidden><th>Package Weight</th><td>9 pounds</td></tr>
+       </table>
+     </div>`,
+  );
+  const fashion = extract(fashionDoc)!;
+  expect(fashion.specs.iteml).toBeCloseTo(7.87 * 2.54, 4);
+  expect(fashion.specs.itemw).toBeCloseTo(7.87 * 2.54, 4);
+  expect(fashion.specs.itemh).toBeCloseTo(1.97 * 2.54, 4);
+  expect(fashion.specs.itemKg).toBeCloseTo((2.4 / 16) * 0.45359237, 6);
+  expect(fashion.specs.kg).toBeUndefined(); // <tr hidden> inside side sheet is still excluded
+  expect(fashion.bsr).toEqual(["Clothing, Shoes & Jewelry", "Men's Skullies & Beanies"]);
+
+  // 3) Metres (DE kitchen sheet) + Item Display Dimensions 3D upgrade + malformed 4D ignored + feet/inch mix
+  const deMetres = extract(
+    doc(
+      `<div id="prodDetails">
+         <div class="a-expander-content" style="display:none">
+           <table>
+             <tr><th>Item Dimensions L x W</th><td>2L x 1.8W metres</td></tr>
+             <tr><th>Item Display Dimensions</th><td>2 x 1.8 x 0.35 metres</td></tr>
+             <tr><th>Item Weight</th><td>710 g</td></tr>
+           </table>
+         </div>
+       </div>`,
+      "https://www.amazon.de/dp/B07BFVKFTK",
+    ),
+  )!;
+  expect(deMetres.specs).toMatchObject({ iteml: 200, itemw: 180, itemh: 35, itemKg: 0.71 });
+
+  const bad4D = extract(
+    doc(
+      `<div id="prodDetails"><table>
+         <tr><th>Item Display Dimensions</th><td>7.5 x 3.5 x 3.4 x 10.5 centimetres</td></tr>
+         <tr><th>Item Dimensions</th><td>10.6 x 3.2 x 7.4 centimetres</td></tr>
+       </table></div>`,
+      "https://www.amazon.co.uk/dp/B087KLKN7T",
+    ),
+  )!;
+  expect(bad4D.specs).toMatchObject({ iteml: 10.6, itemw: 3.2, itemh: 7.4 });
+
+  const mixedFeet = extract(
+    doc(
+      `<div id="prodDetails"><table>
+         <tr><th>Item Dimensions L x W x Th</th><td>6'L x 4'W x 0.5"Th</td></tr>
+       </table></div>`,
+    ),
+  )!;
+  expect(mixedFeet.specs.iteml).toBeCloseTo(6 * 30.48, 4);
+  expect(mixedFeet.specs.itemw).toBeCloseTo(4 * 30.48, 4);
+  expect(mixedFeet.specs.itemh).toBeCloseTo(0.5 * 2.54, 4);
+
+  // 4) Product facts grid (.product-facts-detail)
+  const facts = extract(
+    doc(
+      `<div id="productFactsDesktop_feature_div">
+         <div class="product-facts-detail">
+           <div class="a-col-left">Item Weight</div>
+           <div class="a-col-right">8 ounces</div>
+         </div>
+       </div>`,
+    ),
+  )!;
+  expect(facts.specs.itemKg).toBeCloseTo(0.5 * 0.45359237, 6);
+});

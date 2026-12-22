@@ -15,13 +15,14 @@ export function freight(c: Route, p: Pack) {
   const add = c.fee + c.extra;
   if (method === "fixed") {
     if (c.fixed === undefined) throw Error("填单件头程");
-    return { cost: c.fixed + add, basis: "单件" };
+    return { cost: c.fixed + add, basis: "单件", by: "固定" as const };
   }
   if (method === "cube") {
     if (!cc || !c.perCube) throw Error("缺尺寸或每方报价");
     return {
       cost: (cc / 1e6 / qty) * c.perCube + add,
       basis: (cc / 1e6 / qty).toFixed(5) + " m³",
+      by: "按方" as const,
     };
   }
   const raw =
@@ -37,8 +38,15 @@ export function freight(c: Route, p: Pack) {
     throw Error("请填整票件数或确认单件发货");
   const weight = Math.max(c.min, raw);
   const bill = c.step ? Math.ceil(weight / c.step - 1e-10) * c.step : weight;
+  const by =
+    weight > raw
+      ? ("起计重" as const)
+      : method === "actual" || (method === "max" && actual! >= dim!)
+        ? ("实重" as const)
+        : ("体积重" as const);
   return {
     cost: (bill * c.perKg) / qty + add,
     basis: (bill / qty).toFixed(3) + " kg",
+    by,
   };
 }

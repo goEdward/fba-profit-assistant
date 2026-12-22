@@ -16,6 +16,7 @@ import {
   inputSchema,
   productKey,
   type Input,
+  type Route,
   type Settings,
   settingsSchema,
 } from "../storage/model";
@@ -33,6 +34,17 @@ import { Num, Group, Copy } from "./controls";
 const money = (n?: number) =>
   n === undefined ? "—" : (n < 0 ? "−" : "") + "¥" + Math.abs(n).toFixed(2);
 const percent = (n?: number) => (n === undefined ? "—" : n.toFixed(2) + "%");
+function routeRate(c: Route) {
+  const extra = c.fee + c.extra;
+  const suffix = extra > 0 ? `+¥${+extra.toFixed(2)}` : "";
+  if (c.method === "fixed")
+    return c.fixed !== undefined ? `¥${+c.fixed.toFixed(2)}/件${suffix}` : "";
+  if (c.method === "cube")
+    return c.perCube !== undefined
+      ? `¥${+c.perCube.toFixed(2)}/方${suffix}`
+      : "";
+  return c.perKg !== undefined ? `¥${+c.perKg.toFixed(2)}/kg${suffix}` : "";
+}
 function attempt<T>(fn: () => T): { v?: T; error?: string } {
   try {
     return { v: fn() };
@@ -382,7 +394,10 @@ export function Worksheet({
     const automatic = attempt(() => freight(c, values));
     const cost =
       typeof override === "number" && override >= 0
-        ? { v: { cost: override, basis: "手填含附加" }, error: undefined }
+        ? {
+            v: { cost: override, basis: "手填含附加", by: undefined },
+            error: undefined,
+          }
         : automatic;
     const result =
       active && fx && validSettings.success
@@ -474,7 +489,22 @@ export function Worksheet({
     [
       [
         "计费 / 件",
-        (a) => a.f?.basis ?? attempt(() => freight(a.c, values)).error ?? "—",
+        (a) => {
+          if (!a.f?.basis)
+            return attempt(() => freight(a.c, values)).error ?? "—";
+          const rate = a.override === undefined ? routeRate(a.c) : "";
+          return (
+            <>
+              {a.f.basis}
+              {rate && (
+                <small>
+                  按 {rate}
+                  {a.f.by ? " · " + a.f.by : ""}
+                </small>
+              )}
+            </>
+          );
+        },
       ],
       ["头程", (a) => dual(a.f?.cost)],
       ["佣金", () => dollar(referral)],
@@ -574,10 +604,20 @@ export function Worksheet({
   }
   const copyFees = rows
     .map(
-      ({ c, q, f }) =>
+      ({ c, q, f, override }) =>
         c.name +
         " 头程 " +
         money(f?.cost) +
+        (f?.basis
+          ? "（" +
+            (override === undefined && routeRate(c)
+              ? f.basis +
+                (f.by ? " " + f.by : "") +
+                " · 按 " +
+                routeRate(c)
+              : f.basis) +
+            "）"
+          : "") +
         " 佣金 " +
         usd(referral) +
         " 配送（" +
@@ -680,13 +720,28 @@ export function Worksheet({
   ].join("\n");
   function unitInput(row: typeof sea, label: string) {
     if (!row) return <small>{label}未配置</small>;
+    const rate = routeRate(row.c);
+    const tip =
+      row.override !== undefined
+        ? row.c.name + " · 单件手填 " + money(row.override)
+        : row.automatic && rate
+          ? row.c.name +
+            " · " +
+            row.automatic.basis +
+            (row.automatic.by ? "（" + row.automatic.by + "）" : "") +
+            " × " +
+            rate +
+            " = " +
+            money(row.automatic.cost)
+          : rate
+            ? row.c.name + " · 按 " + rate
+            : "待配渠道报价";
     return (
       <Num
         label={label}
         value={row.override}
-        source={
-          row.override !== undefined ? "手填" : row.automatic ? "自动" : "待填"
-        }
+        source={row.override !== undefined ? "手填" : rate || "待填"}
+        tip={tip}
         hint={row.automatic ? money(row.automatic.cost) : "待填"}
         set={(cost) => {
           const map = { ...values.unitFreight };

@@ -5,18 +5,22 @@ export function Num({
   set,
   hint,
   source,
+  tip,
 }: {
   label: string;
   value?: number;
   set: (n?: number) => void;
   hint?: string;
   source?: string;
+  tip?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <label title={source}>
-      {label}
-      {source && <small className="source">{source}</small>}
+    <label title={tip ?? source}>
+      <span>
+        {label}
+        {source && <small className="source">{source}</small>}
+      </span>
       <input
         type="number"
         min="0"

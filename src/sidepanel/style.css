@@ -373,6 +373,14 @@ td:first-child {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 5px;
 }
+.trio label {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.trio .source {
+  white-space: nowrap;
+}
 .dispatch {
   margin: 5px 0 6px;
   background: var(--bg);

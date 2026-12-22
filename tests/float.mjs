@@ -660,7 +660,8 @@ assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 1);
 assert.match(root.querySelector(".packHelp .fieldEstimated").textContent, /高 cm.*非真实估算/);
 assert.match(find(".derivedAlert").textContent, /估算尺寸（非真实 · 按标准小号（小包裹））：高（18\.5 cm）.*\/6000/);
 assert.match(find(".miniProduct").textContent, /26×2×18\.5 cm（估算 · 标准小号）/);
-assert.match(find(".weightMeta").textContent, /估算体积重 0\.160 kg（\/6000 · 非真实）.*毛重 0\.161 kg.*头程按毛重计费/);
+assert.match(find(".packHelp .weightMeta").textContent, /估算体积重 0\.160 kg（\/6000 · 非真实）.*毛重 0\.161 kg.*头程按毛重计费/);
+assert.match(find(".packHelp .weightMeta").textContent, /FBA 体积重 0\.192 kg（\/5000 · 非真实）.*FBA按毛重/);
 // Must NOT drop into Envelope (£1.76) by default — defaults to 标准小号 (低价小包裹 £2.75)
 assert.match(find(".dispatchToggle").textContent, /FBA £2\.75.*低价小包裹.*毛重（估算 · 标准小号）/);
 const ukTierBtns = [...root.querySelectorAll(".tierBar button")];

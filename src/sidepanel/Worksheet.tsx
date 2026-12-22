@@ -916,6 +916,7 @@ export function Worksheet({
       values.h &&
       Math.min(values.l, values.w, values.h) > 0
     );
+    if (!hasDims && !hasKg) return null;
     const sharedDivisor =
       pair.length > 0 &&
       pair.every(
@@ -927,23 +928,55 @@ export function Worksheet({
       )
         ? pair[0].row.c.divisor
         : undefined;
-    if (sharedDivisor && (hasDims || hasKg)) {
-      const dimKg = hasDims
-        ? (values.l! * values.w! * values.h!) / sharedDivisor
-        : undefined;
-      const actualKg = values.kg;
-      const activeRows = pair.filter((x) => x.row.override === undefined);
-      const bases = [
-        ...new Set(activeRows.map((x) => x.row.f?.by).filter(Boolean)),
-      ];
-      const isPartial = activeRows.some((x) => x.row.f?.partial);
-      return (
-        <p className="weightMeta">
+    const displayDivisor = sharedDivisor ?? deriveDivisor;
+    const dimKg = hasDims
+      ? (values.l! * values.w! * values.h!) / displayDivisor
+      : undefined;
+    const actualKg = values.kg;
+    const activeRows = pair.filter((x) => x.row.override === undefined);
+    const bases = [
+      ...new Set(activeRows.map((x) => x.row.f?.by).filter(Boolean)),
+    ];
+    const isPartial = activeRows.some((x) => x.row.f?.partial);
+    const freightBasis =
+      sharedDivisor && activeRows.length === pair.length && bases.length === 1
+        ? `头程${isPartial ? "暂按" : "按"}${bases[0]}${isPartial ? "估算" : "计费"}`
+        : activeRows.length === 0 && pair.length > 0
+          ? "头程已手填"
+          : pair
+              .map((x) =>
+                x.row.override !== undefined
+                  ? `${x.label}手填`
+                  : x.row.f?.by
+                    ? `${x.label}${x.row.f.partial ? "暂按" : "按"}${x.row.f.by}`
+                    : "",
+              )
+              .filter(Boolean)
+              .join(" · ");
+    const fbaDivisor = rule ? rule.divisor : market === "US" ? 139 : 5000;
+    const fbaDimKg =
+      ship?.v?.dimKg ??
+      (hasDims
+        ? rule?.scheme === "eu" || market !== "US"
+          ? (values.l! * values.w! * values.h!) / fbaDivisor
+          : (((values.l! / 2.54) * (values.w! / 2.54) * (values.h! / 2.54)) /
+              fbaDivisor) *
+            0.45359237
+        : undefined);
+    const fbaBasis =
+      values.fba !== undefined
+        ? "FBA已手填"
+        : ship?.v?.chargeBy
+          ? `FBA${ship.v.partial ? "暂按" : "按"}${ship.v.chargeBy}`
+          : "";
+    return (
+      <div className="weightMeta">
+        <div className="weightRow">
           <span>
             {dimKg !== undefined ? (
               <>
                 {derivedDims.length > 0 ? "估算体积重 " : "体积重 "}
-                <b>{dimKg.toFixed(3)} kg</b>（/{sharedDivisor}
+                <b>{dimKg.toFixed(3)} kg</b>（/{displayDivisor}
                 {derivedDims.length > 0 ? " · 非真实" : ""}）
               </>
             ) : (
@@ -951,47 +984,18 @@ export function Worksheet({
             )}
             {actualKg ? ` · 毛重 ${actualKg.toFixed(3)} kg` : " · 缺毛重"}
           </span>
-          {activeRows.length === pair.length && bases.length === 1 ? (
-            <b>
-              头程{isPartial ? "暂按" : "按"}
-              {bases[0]}
-              {isPartial ? "估算" : "计费"}
-            </b>
-          ) : activeRows.length === 0 ? (
-            <b>头程已手填</b>
-          ) : (
-            <b>
-              {pair
-                .map((x) =>
-                  x.row.override !== undefined
-                    ? `${x.label}手填`
-                    : x.row.f?.by
-                      ? `${x.label}${x.row.f.partial ? "暂按" : "按"}${x.row.f.by}`
-                      : "",
-                )
-                .filter(Boolean)
-                .join(" · ")}
-            </b>
-          )}
-        </p>
-      );
-    }
-    const items = pair
-      .map((x) => {
-        if (x.row.override !== undefined) return `${x.label}手填`;
-        const f = x.row.f;
-        if (!f?.by) return "";
-        if (f.dimKg !== undefined)
-          return `${x.label}体积重 ${f.dimKg.toFixed(3)} kg → 按${f.by}`;
-        return `${x.label}按${f.by}`;
-      })
-      .filter(Boolean);
-    if (!items.length) return null;
-    return (
-      <p className="weightMeta">
-        <span>头程计费</span>
-        <b>{items.join(" · ")}</b>
-      </p>
+          {freightBasis && <b>{freightBasis}</b>}
+        </div>
+        {fbaDimKg !== undefined && (
+          <div className="weightRow">
+            <span>
+              FBA 体积重 <b>{fbaDimKg.toFixed(3)} kg</b>（/{fbaDivisor}
+              {derivedDims.length > 0 ? " · 非真实" : ""}）
+            </span>
+            {fbaBasis && <b>{fbaBasis}</b>}
+          </div>
+        )}
+      </div>
     );
   })();
   const catPicker = (
@@ -1282,6 +1286,7 @@ export function Worksheet({
             {field("w")}
             {field("h")}
           </div>
+          {weightSummary}
           {tierBar}
         </div>
         {derivedNote && <p className="alert derivedAlert">⚠ {derivedNote}</p>}
@@ -1312,7 +1317,6 @@ export function Worksheet({
           <p className="neg">负数表示免费采购也达不到目标。</p>
         )}
         {quickInputs}
-        {weightSummary}
         {values.buy !== undefined && (
           <div className="profits">
             {[sea, air].map((a, i) => (
@@ -1483,6 +1487,7 @@ export function Worksheet({
           {field("h")}
           {field("kg")}
         </div>
+        {weightSummary}
         {tierBar}
         {derivedNote && <p className="alert derivedAlert">⚠ {derivedNote}</p>}
         {!!values.approx.length && (
@@ -1551,7 +1556,6 @@ export function Worksheet({
       )}
       <section>
         {quickInputs}
-        {weightSummary}
         <div className="grid">
           {meta.hasPlacement
             ? field(

@@ -638,6 +638,16 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
     expect(exactBoundary.pack.h).toBe(11.9);
     expect((10 * 10 * exactBoundary.pack.h!) / 6000).toBeLessThan(0.2);
 
+    // Default derived sides clamp to [1.5, 60] cm
+    const tooThin = fillMissingDimsFromWeight({ l: 30, w: 20, kg: 0.1 }, 6000);
+    expect(tooThin.pack.h).toBe(1.5);
+    const tinyWeight = fillMissingDimsFromWeight({ kg: 0.0005 }, 6000);
+    expect(tinyWeight.pack).toMatchObject({ l: 1.5, w: 1.5, h: 1.5 });
+    const hugeWeight = fillMissingDimsFromWeight({ kg: 50 }, 6000);
+    expect(hugeWeight.pack).toMatchObject({ l: 60, w: 60, h: 60 });
+    const hugeOneSide = fillMissingDimsFromWeight({ l: 10, w: 10, kg: 20 }, 6000);
+    expect(hugeOneSide.pack.h).toBe(60);
+
     // Full dims untouched
     const complete = fillMissingDimsFromWeight({ l: 20, w: 15, h: 10, kg: 0.5 }, 6000);
     expect(complete.derived).toEqual([]);

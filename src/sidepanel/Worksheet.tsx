@@ -326,8 +326,17 @@ export function Worksheet({
     .map((k) => (values[k] !== undefined ? +values[k]!.toPrecision(6) : ""))
     .filter(Boolean)
     .join("×");
+  const derivedVolKg =
+    values.l && values.w && values.h
+      ? (values.l * values.w * values.h) / deriveDivisor
+      : undefined;
+  const hitMinSideFloor =
+    derivedDims.length > 0 &&
+    values.kg !== undefined &&
+    derivedVolKg !== undefined &&
+    derivedVolKg >= values.kg - 1e-9;
   const derivedNote = derivedDims.length
-    ? `估算尺寸（非真实 · 按${activeTierName}）：${derivedFieldNames}（${derivedDimValues} cm）为按毛重反推补齐（按 /${deriveDivisor} 体积重＜毛重且体积尽可能大），并非真实尺寸，请手动核对完善。`
+    ? `估算尺寸（非真实 · 按${activeTierName}）：${derivedFieldNames}（${derivedDimValues} cm）为按毛重反推补齐（${hitMinSideFloor ? "已触发单边最小 1.5 cm 下限，按 /" + deriveDivisor + " 体积重已超毛重" : "按 /" + deriveDivisor + " 体积重＜毛重且体积尽可能大，单边 1.5–60 cm"}），并非真实尺寸，请手动核对完善。`
     : "";
   const hasFullDims = !!(
     values.l &&

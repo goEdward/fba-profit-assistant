@@ -182,6 +182,9 @@ export function resolveEstimatedTier(
   return undefined;
 }
 
+export const MIN_DERIVED_SIDE = 1.5;
+export const MAX_DERIVED_SIDE = 60;
+
 function floorDim(raw: number): number {
   if (!(raw > 0) || !Number.isFinite(raw)) return 0;
   if (raw >= 1) {
@@ -201,8 +204,9 @@ function floorBound(bound: number): number {
 }
 
 function capSide(raw: number, bound?: number): number {
-  if (bound !== undefined && raw >= bound - 1e-9) return floorBound(bound);
-  return floorDim(raw);
+  const hi = Math.min(bound ?? MAX_DERIVED_SIDE, MAX_DERIVED_SIDE);
+  const val = raw >= hi - 1e-9 ? floorBound(hi) : floorDim(raw);
+  return Math.max(MIN_DERIVED_SIDE, Math.min(val, floorBound(hi)));
 }
 
 function remainingSlots(
@@ -273,26 +277,29 @@ export function fillMissingDimsFromWeight(
 
   if (sides.some((v) => !(v > 0))) return { pack, derived: [] };
 
-  // Guarantee strict vol/divisor < kg even when bounded sides hit exact equality.
+  // Guarantee strict vol/divisor < kg while never dropping any derived side below MIN_DERIVED_SIDE.
   for (let i = 0; i < 12; i++) {
     const prod = knownProd * sides.reduce((a, b) => a * b, 1);
     if (prod / divisor < kg - 1e-12) break;
-    const maxIdx = sides.reduce(
-      (best, v, idx) => (v > sides[best] ? idx : best),
-      0,
-    );
+    let maxIdx = -1;
+    for (let idx = 0; idx < sides.length; idx++) {
+      if (
+        sides[idx] > MIN_DERIVED_SIDE + 1e-9 &&
+        (maxIdx < 0 || sides[idx] > sides[maxIdx])
+      ) {
+        maxIdx = idx;
+      }
+    }
+    if (maxIdx < 0) break;
     const cur = sides[maxIdx];
     const next =
-      cur >= 1.1
+      cur >= 1.6
         ? +(Math.floor(cur * 10 - 1e-9) / 10 - 0.1).toFixed(1)
-        : cur >= 0.02
-          ? +(Math.floor(cur * 100 - 1e-9) / 100 - 0.01).toFixed(2)
-          : +(cur * 0.99).toPrecision(6);
-    if (!(next > 0) || next >= cur) {
-      sides[maxIdx] = +(cur * 0.99).toPrecision(6);
-    } else {
-      sides[maxIdx] = next;
-    }
+        : MIN_DERIVED_SIDE;
+    sides[maxIdx] = Math.max(
+      MIN_DERIVED_SIDE,
+      next > 0 && next < cur ? next : +(cur * 0.99).toPrecision(6),
+    );
   }
   if (sides.some((v) => !(v > 0))) return { pack, derived: [] };
 

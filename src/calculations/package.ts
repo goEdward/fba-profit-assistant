@@ -28,11 +28,11 @@ function floorDim(raw: number): number {
   return +(raw * 0.99).toPrecision(6);
 }
 
-// Auto-fill 1..3 missing dimensions from gross weight so maximum volumetric
-// weight stays strictly below gross weight under the strictest active divisor.
+// Auto-fill 1..3 missing dimensions from gross weight so volumetric weight
+// stays strictly below gross weight under the configured divisor (default 6000).
 export function fillMissingDimsFromWeight(
   pack: Partial<Record<Field, number>>,
-  divisor = 5000,
+  divisor = 6000,
 ): {
   pack: Partial<Record<Field, number>>;
   derived: DimKey[];

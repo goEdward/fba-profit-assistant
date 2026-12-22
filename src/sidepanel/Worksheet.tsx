@@ -271,12 +271,6 @@ export function Worksheet({
   const r = s.rates ?? builtinFor(market);
   const rule = at(r.delivery, patch.date ?? day),
     ref = at(r.referral, patch.date ?? day);
-  const fbaDivisor =
-    rule?.scheme === "eu"
-      ? rule.divisor
-      : rule
-        ? (rule.divisor * 2.54 ** 3) / 0.45359237
-        : 5000;
   const routeDivisors = s.routes
     .filter(
       (c) =>
@@ -287,7 +281,9 @@ export function Worksheet({
         c.divisor > 0,
     )
     .map((c) => c.divisor);
-  const deriveDivisor = Math.min(fbaDivisor, ...routeDivisors);
+  const deriveDivisor = routeDivisors.length
+    ? Math.min(...routeDivisors)
+    : 6000;
   const { pack, derived: derivedDims } = fillMissingDimsFromWeight(
     rawPack,
     deriveDivisor,
@@ -312,7 +308,7 @@ export function Worksheet({
     .filter(Boolean)
     .join("×");
   const derivedNote = derivedDims.length
-    ? `估算尺寸（非真实）：${derivedFieldNames}（${derivedDimValues} cm）为按毛重反推补齐（使最大体积重＜毛重），并非真实尺寸，请手动核对完善。`
+    ? `估算尺寸（非真实）：${derivedFieldNames}（${derivedDimValues} cm）为按毛重反推补齐（按 /${deriveDivisor} 使体积重＜毛重），并非真实尺寸，请手动核对完善。`
     : "";
   const hasFullDims = !!(
     values.l &&

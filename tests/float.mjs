@@ -654,13 +654,13 @@ await wait(300);
 const [pL, pW, pH] = root.querySelectorAll(".packHelp input");
 assert.equal(pL.value, "26");
 assert.equal(pW.value, "2");
-assert.equal(pH.value, "15.4");
+assert.equal(pH.value, "18.5");
 assert.equal(find(".packHelp button"), null);
 assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 1);
 assert.match(root.querySelector(".packHelp .fieldEstimated").textContent, /高 cm.*非真实估算/);
-assert.match(find(".derivedAlert").textContent, /估算尺寸（非真实）：高（15\.4 cm）/);
-assert.match(find(".miniProduct").textContent, /26×2×15\.4 cm（含估算）/);
-assert.match(find(".weightMeta").textContent, /估算体积重 0\.133 kg（\/6000 · 非真实）.*毛重 0\.161 kg.*头程按毛重计费/);
+assert.match(find(".derivedAlert").textContent, /估算尺寸（非真实）：高（18\.5 cm）.*\/6000/);
+assert.match(find(".miniProduct").textContent, /26×2×18\.5 cm（含估算）/);
+assert.match(find(".weightMeta").textContent, /估算体积重 0\.160 kg（\/6000 · 非真实）.*毛重 0\.161 kg.*头程按毛重计费/);
 assert.match(find(".dispatchToggle").textContent, /毛重（尺寸估算）/);
 const [, pRail, pAir] = root.querySelectorAll(".trio input");
 assert.equal(pRail.placeholder, "¥4.03");
@@ -681,15 +681,15 @@ assert.equal(find(".packHelp button"), null);
 assert.equal(root.querySelectorAll(".packHelp input").length, 3);
 assert.equal(pL.value, "26");
 assert.equal(pW.value, "2");
-assert.equal(pH.value, "15.4");
+assert.equal(pH.value, "18.5");
 assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 1);
-assert.match(find(".weightMeta").textContent, /估算体积重 0\.133 kg（\/6000 · 非真实）.*头程按毛重计费/);
+assert.match(find(".weightMeta").textContent, /估算体积重 0\.160 kg（\/6000 · 非真实）.*头程按毛重计费/);
 assert.equal(pRail.placeholder, "¥4.03");
 find("[title=关闭浮窗]").click();
 await wait(30);
 ukPartial.close();
 
-// Weight-only (0 dims, 500 g): derives all 3 sides (13.5×13.5×13.5) and dynamically re-derives remaining sides when user enters 1 edge.
+// Weight-only (0 dims, 500 g, /6000): derives all 3 sides (14.4×14.4×14.4) and dynamically re-derives remaining sides when user enters 1 edge.
 const { window: deWeightOnly } = new JSDOM(
   `<input id=ASIN value="B0DE500001"><h1 id=productTitle>Weight Only Item</h1>
 <div id=wayfinding-breadcrumbs_feature_div><a>Küche, Haushalt &amp; Wohnen</a><a>Aufbewahren &amp; Ordnen</a></div>
@@ -733,15 +733,15 @@ connect(deWeightOnly);
 deWeightOnly.eval(readFileSync("dist/floating.js", "utf8"));
 await wait(300);
 const [dL, dW, dH] = root.querySelectorAll(".packHelp input");
-assert.equal(dL.value, "13.5");
-assert.equal(dW.value, "13.5");
-assert.equal(dH.value, "13.5");
+assert.equal(dL.value, "14.4");
+assert.equal(dW.value, "14.4");
+assert.equal(dH.value, "14.4");
 assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 3);
-assert.match(find(".derivedAlert").textContent, /长、宽、高（13\.5×13\.5×13\.5 cm）/);
+assert.match(find(".derivedAlert").textContent, /长、宽、高（14\.4×14\.4×14\.4 cm）/);
 await change(dL, 30);
 assert.equal(dL.value, "30");
-assert.equal(dW.value, "9.1");
-assert.equal(dH.value, "9.1");
+assert.equal(dW.value, "9.9");
+assert.equal(dH.value, "9.9");
 assert.equal(root.querySelectorAll(".packHelp .fieldEstimated").length, 2);
 assert.equal(find(".packHelp button")?.textContent, "恢复估算");
 find("[title=关闭浮窗]").click();

@@ -334,6 +334,26 @@ it("缺少购买框时仅允许明确确认当前稳定报价", () => {
   expect(track(p, 2200)).toBeUndefined();
   expect(track(p, 4000, signature)?.price).toBe(12);
 });
+it("包装冲突在两种顺序均隔离，单位等价、隐藏行和净重不误报", () => {
+  const a = bullet("Package Dimensions", "10 x 8 x 2 inches; 0.5 lb");
+  const b = bullet("Package Dimensions", "16 x 12 x 4 inches; 3 lb");
+  for (const html of [a + b, b + a]) {
+    const p = extract(doc(html))!;
+    expect(p.packageConflicts).toEqual(["l", "w", "h", "kg"]);
+    expect(p.specs).toEqual({});
+    expect(mergeRefreshedVariant(p, extract(doc(a))!).specs).toEqual({});
+  }
+  const equivalent = bullet("Package Dimensions", "20.32 cm x 25.4 cm x 5.08 cm; 227 g");
+  const valid = extract(doc(a + equivalent + "<div hidden>" + b + "</div>" + bullet("Item Weight", "1 oz")))!;
+  expect(valid.packageConflicts).toEqual([]);
+  expect(valid.specs.l).toBeCloseTo(25.4);
+  expect(extract(doc(equivalent))!.specs.w).toBeCloseTo(25.4);
+  const dual = (cm: string) => extract(doc(bullet("Package Dimensions", "10 x 8 x 2 in (" + cm + " cm); 8 oz")))!;
+  expect(dual("25.4 x 20.32 x 5.08").packageConflicts).toEqual([]);
+  expect(dual("40 x 30 x 20").packageConflicts).toEqual(["l", "w", "h"]);
+  expect(extract(doc(a + bullet("Package Weight", "3 lb")))!.packageConflicts).toEqual(["kg"]);
+});
+
 it("包装重量有歧义时不回退为净重估算", () => {
   const d = doc(
     bullet("Package Weight", "1 lb / 20 oz") + bullet("Item Weight", "5 oz"),

@@ -368,6 +368,18 @@ export function extract(doc: Document = document, href?: string) {
   }
   const specs: Record<string, number> = {};
   let ambiguousPackageWeight = false;
+  let dimensionConflict = false, weightConflict = false;
+  // Compare complete packages independently of the order of the sides.
+  let packageSides: number[] | undefined;
+  function comparePackage(sides: number[]) {
+    if (!sides.every((n) => n > 0 && Number.isFinite(n))) return;
+    sides.sort((a, b) => b - a);
+    const prior = packageSides;
+    if (!prior) packageSides = sides;
+    else if (sides.some((n, i) =>
+      Math.abs(n - prior[i]) > Math.max(0.05, Math.min(n, prior[i]) * 0.01)))
+      dimensionConflict = true;
+  }
   function weight(s: string, pkg: boolean) {
     const parse = (text: string) => {
       const m = text
@@ -448,6 +460,9 @@ export function extract(doc: Document = document, href?: string) {
     )
       return;
     const put = (name: string, value?: number, replace = false) => {
+      if (name === "kg" && value && specs.kg &&
+          Math.abs(value - specs.kg) > Math.max(0.0005, Math.min(value, specs.kg) * 0.01))
+        weightConflict = true;
       if (
         value &&
         value > 0 &&
@@ -471,11 +486,10 @@ export function extract(doc: Document = document, href?: string) {
     const qMark = `["″”'′’]`;
     const axis = `(?:th|[ldwhbt])`;
     const unitWord = `(?:inches|inch|in\\b|feet|foot|ft\\b|cm|centimet(?:er|re)s?|mm|millimet(?:er|re)s?|met(?:er|re)s?|m\\b)`;
-    const sidePat = `(\\d+(?:\\.\\d+)?)\\s*(?:(${qMark})\\s*${axis}?|${axis})?`;
+    const sidePat = `(\\d+(?:\\.\\d+)?)\\s*(?:(${qMark}|${unitWord})\\s*${axis}?|${axis})?`;
     const tailPat = `(\\d+(?:\\.\\d+)?)\\s*(?:${axis}?\\s*(${unitWord})|(${qMark})(?:\\s*${axis})?)(?=\\s*(?:;|$|\\())`;
-    const m3 = v.match(
-      new RegExp(`^${sidePat}\\s*[×x]\\s*${sidePat}\\s*[×x]\\s*${tailPat}`, "i"),
-    );
+    const triplePattern = new RegExp(`^${sidePat}\\s*[×x]\\s*${sidePat}\\s*[×x]\\s*${tailPat}`, "i");
+    const m3 = v.match(triplePattern);
     if (m3) {
       const shared = m3[6] || m3[7];
       const scales = [
@@ -484,6 +498,16 @@ export function extract(doc: Document = document, href?: string) {
         unitScale(shared),
       ];
       const nums = [+m3[1], +m3[3], +m3[5]];
+      if (pkg) {
+        comparePackage(nums.map((n, i) => n * scales[i]));
+        const alternate = v.slice(m3[0].length).match(/^\s*\(([^()]+)\)/);
+        const alt = alternate?.[1].trim().match(triplePattern);
+        if (alt) {
+          const u = alt[6] || alt[7];
+          comparePackage([+alt[1] * unitScale(alt[2] || u),
+            +alt[3] * unitScale(alt[4] || u), +alt[5] * unitScale(u)]);
+        }
+      }
       const hKey = pkg ? "h" : "itemh";
       const upgradePartial = !specs[hKey];
       ["l", "w", "h"].forEach((a, i) =>
@@ -537,6 +561,14 @@ export function extract(doc: Document = document, href?: string) {
     if (hidden(li)) continue;
     const [k, ...v] = clean(li.textContent).split(":");
     read(k, v.join(":").trim(), "详情列表", li);
+  }
+  const packageConflicts: ("l" | "w" | "h" | "kg")[] = [];
+  if (dimensionConflict) packageConflicts.push("l", "w", "h");
+  if (weightConflict) packageConflicts.push("kg");
+  for (const key of packageConflicts) {
+    delete specs[key];
+    delete source[key];
+    delete fields[key];
   }
   if (ambiguousPackageWeight && !specs.kg) {
     // An ambiguous measured weight requires confirmation. Avoid silently
@@ -665,6 +697,7 @@ export function extract(doc: Document = document, href?: string) {
     price,
     displayPrice,
     specs,
+    packageConflicts,
     notes,
     source,
   };

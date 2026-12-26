@@ -1,5 +1,6 @@
 import { it, expect, vi } from "vitest";
 import { defaults, mergeSettings } from "../src/storage/model";
+import { builtins, rateSchema } from "../src/rates";
 import { enqueue } from "../src/storage/changes";
 it("交错保存合并主题、汇率、渠道、商品修正和装箱，导入不改装箱", async () => {
   const sku = "B000000001",
@@ -103,6 +104,32 @@ it("仅移除目标 ASIN 损坏的装箱行", async () => {
     expect(set).toHaveBeenCalledWith({ [key]: [good] });
     await enqueue({ type: "repairParcels", sku });
     expect(set).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("拒绝跨站混表、币种错配、缺档，导入失败不写入", async () => {
+  const { US, DE, UK } = builtins;
+  expect(rateSchema.safeParse({ ...US, referral: UK.referral }).success).toBe(false);
+  const foreign = structuredClone(US);
+  foreign.delivery[0].currency = "GBP";
+  expect(rateSchema.safeParse(foreign).success).toBe(false);
+  for (const rates of [DE, UK]) {
+    const incomplete = structuredClone(rates);
+    const rule = incomplete.delivery[0];
+    if (rule.scheme !== "eu") throw Error("expected European delivery");
+    rule.parcels[0].tiers.pop();
+    expect(rateSchema.safeParse(incomplete).success).toBe(false);
+  }
+  const set = vi.fn();
+  vi.stubGlobal("chrome", { storage: { local: { set } } });
+  try {
+    await expect(enqueue({ type: "import", market: "US", common: { ...defaults(), rates: UK } })).rejects.toThrow();
+    expect(set).not.toHaveBeenCalled();
+    for (const market of ["DE", "UK", "US"] as const)
+      await enqueue({ type: "import", market, common: { ...defaults(market), rates: builtins[market] } });
+    expect(set).toHaveBeenCalledTimes(3);
   } finally {
     vi.unstubAllGlobals();
   }

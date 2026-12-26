@@ -347,8 +347,8 @@ export function delivery(
         if (par) {
           usedVol = !hasKg || (dimG !== undefined && dimG > unitG + 1e-6);
           chargeG = dimG !== undefined ? Math.max(unitG, dimG) : unitG;
-          const idx = par.tiers.findIndex(([g]) => chargeG <= g + 1e-6);
-          const chosen = idx >= 0 ? idx : par.tiers.length - 1;
+          const chosen = par.tiers.findIndex(([g]) => chargeG <= g + 1e-6);
+          if (chosen < 0) throw Error("包裹费表缺少对应计费重量档");
           const [upper, tierFee] = par.tiers[chosen];
           const prev = chosen > 0 ? par.tiers[chosen - 1][0] : 0;
           name = par.name;

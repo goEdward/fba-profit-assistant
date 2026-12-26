@@ -316,6 +316,7 @@ export function resolvePack(
   specs: Specs,
   patch: Partial<Input>,
   enabled: boolean,
+  conflicts: readonly Field[] = [],
 ) {
   const allow = patch.itemEstimate ?? enabled;
   const pack: Partial<Record<Field, number>> = {};
@@ -325,6 +326,10 @@ export function resolvePack(
   for (const k of Object.keys(itemFields) as Field[]) {
     const savedEstimate = patch.approx?.includes(k);
     const manual = savedEstimate ? undefined : patch[k];
+    if (conflicts.includes(k) && manual === undefined) {
+      missing.push(k);
+      continue;
+    }
     const item = specs[itemFields[k]];
     const measured = manual ?? specs[k];
     if (measured !== undefined) pack[k] = measured;

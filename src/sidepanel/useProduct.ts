@@ -108,6 +108,7 @@ export function mergeRefreshedVariant(guarded: Product, fetched: Product) {
     ["itemKg"],
   ] as const) {
     if (
+      !group.some((k) => value.packageConflicts?.some((field) => field === k)) &&
       group.every((k) => value.specs[k] === undefined) &&
       group.some((k) => fetched.specs[k] !== undefined)
     ) {
@@ -146,6 +147,7 @@ function signature(p: Product) {
     p.price,
     p.displayPrice,
     p.specs,
+    ...(p.packageConflicts?.length ? [p.packageConflicts] : []),
   ]);
 }
 

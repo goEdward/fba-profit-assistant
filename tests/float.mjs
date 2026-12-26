@@ -300,6 +300,21 @@ await close();
 console.log(
   "Auto-estimation OK: legacy configuration, instant estimates, edits, opt-out and reopen.",
 );
+// A conflicting package cannot turn into a partial or product-only quote.
+const originalDetail = w.document.querySelector("#detailBullets_feature_div").innerHTML;
+w.document.querySelector("#detailBullets_feature_div").innerHTML =
+  "<ul><li>Package Dimensions : 5.04 x 4.61 x 2.24 inches; 4.16 ounces</li>" +
+  "<li>Package Weight : 2 lb</li><li>Item Weight : 100 g</li></ul>";
+await reopen();
+assert.match(find("main").textContent, /包装信息冲突/);
+assert.deepEqual(cards(), ["—", "—", "—"]);
+await change(grams(), 120);
+assert.equal(cards().length, 3);
+assert(!cards().includes("—"));
+await change(grams(), "");
+assert.deepEqual(cards(), ["—", "—", "—"]);
+await close();
+w.document.querySelector("#detailBullets_feature_div").innerHTML = originalDetail;
 // Without .local-rates.json, built-in US defaults (25/79) still calculate caps immediately.
 delete data["config:US"];
 const send = w.chrome.runtime.sendMessage;

@@ -24,7 +24,7 @@ import {
   type Input,
   type Route,
   type Settings,
-  settingsSchema,
+  marketSettings,
 } from "../storage/model";
 import {
   at,
@@ -269,7 +269,8 @@ export function Worksheet({
     approx: autoSpecs,
     missing: missingSpecs,
     available,
-  } = resolvePack(sp, patch, autoEstimateEnabled(s));
+  } = resolvePack(sp, patch, autoEstimateEnabled(s), x?.packageConflicts);
+  const unresolved = missingSpecs.filter((k) => x?.packageConflicts?.includes(k));
   const r = s.rates ?? builtinFor(market);
   const rule = at(r.delivery, patch.date ?? day),
     ref = at(r.referral, patch.date ?? day);
@@ -292,7 +293,7 @@ export function Worksheet({
   const missingRawDims = (["l", "w", "h"] as const).some(
     (k) => !(rawPack[k] && rawPack[k]! > 0),
   );
-  const willDeriveDims = missingRawDims && !!(rawPack.kg && rawPack.kg > 0);
+  const willDeriveDims = !unresolved.length && missingRawDims && !!(rawPack.kg && rawPack.kg > 0);
   const isEstimatedDims = willDeriveDims || hasApproxDims;
   const tierOptions = isEstimatedDims ? getSizeTierOptions(rawPack, rule) : [];
   const activeEstTier = isEstimatedDims
@@ -302,11 +303,9 @@ export function Worksheet({
   const activeTierName = activeTierOpt
     ? `${activeTierOpt.label}（${activeTierOpt.sublabel}）`
     : "大件";
-  const { pack, derived: derivedDims } = fillMissingDimsFromWeight(
-    rawPack,
-    deriveDivisor,
-    activeTierOpt?.maxCm,
-  );
+  const { pack, derived: derivedDims } = unresolved.length
+    ? { pack: rawPack, derived: [] }
+    : fillMissingDimsFromWeight(rawPack, deriveDivisor, activeTierOpt?.maxCm);
   const values = {
     ...base(market),
     date: day,
@@ -351,8 +350,9 @@ export function Worksheet({
     .filter((k) => !(values[k] && values[k]! > 0))
     .map((k) => specNames[k])
     .join("、");
-  const partialNote =
-    partialMode === "缺尺寸"
+  const partialNote = unresolved.length
+    ? ""
+    : partialMode === "缺尺寸"
       ? `缺包装尺寸（还缺${missingDimNames}）：已暂按毛重估算头程与 FBA，仓储暂按 0（未判体积重与超规），补齐尺寸后自动重算。`
       : partialMode === "缺毛重"
         ? "缺包装毛重：已暂按体积重估算头程与 FBA（若实重更重会增加费用），补齐毛重后自动重算。"
@@ -366,7 +366,7 @@ export function Worksheet({
       : undefined;
   const parsed = inputSchema.safeParse(values);
   const p = parsed.data;
-  const validSettings = settingsSchema.safeParse(s);
+  const validSettings = marketSettings[market].safeParse(s);
   const deliveryOpts =
     s.cep || partialMode || activeEstTier
       ? {
@@ -375,7 +375,7 @@ export function Worksheet({
           sizeTier: activeEstTier,
         }
       : undefined;
-  const autoPlacement = meta.hasPlacement
+  const autoPlacement = meta.hasPlacement && !unresolved.length
     ? placementEstimate(values, r, calcOpts)
     : undefined;
   const placement = meta.hasPlacement
@@ -420,8 +420,10 @@ export function Worksheet({
     if (a.error) errors.add(a.error);
     return a.v;
   };
-  const active = p && p.price > p.discount ? p : undefined;
-  if (p && !active) errors.add("折扣必须小于售价");
+  if (unresolved.length)
+    errors.add("包装信息冲突，暂停测算，请手填" + unresolved.map((k) => specNames[k]).join("、"));
+  const active = !unresolved.length && p && p.price > p.discount ? p : undefined;
+  if (p && p.price <= p.discount) errors.add("折扣必须小于售价");
   const referral =
     values.commission ??
     (active &&

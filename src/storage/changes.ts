@@ -4,7 +4,7 @@ import {
   inputSchema,
   parcelSchema,
   settingsKey,
-  settingsSchema,
+  marketSettings,
   splitSettings,
   type Input,
   type Parcel,
@@ -100,14 +100,14 @@ export async function writeChange(c: Change) {
   const key = settingsKey(market);
   if (c.type === "import")
     return local.set({
-      [key]: splitSettings(settingsSchema.parse(c.common)).common,
+      [key]: splitSettings(marketSettings[market].parse(c.common)).common,
     });
   const pk =
     c.type === "settings" && /^[A-Z0-9]{10}$/.test(c.sku)
       ? "parcels:" + market + ":" + c.sku
       : "";
   const data = await local.get(pk ? [key, pk] : [key]);
-  const current = settingsSchema.parse(data[key] ?? defaults(market));
+  const current = marketSettings[market].parse(data[key] ?? defaults(market));
   if (c.type === "init") {
     const next = applyRates(
       upgradeBuiltinRates(current, market),
@@ -123,7 +123,7 @@ export async function writeChange(c: Change) {
   if (!equal(a.common, b.common)) {
     const next = merge(current, a.common, b.common);
     next.routes = mergeRows(current.routes, a.common.routes, b.common.routes);
-    changes[key] = settingsSchema.parse(next);
+    changes[key] = marketSettings[market].parse(next);
   }
   if (pk && !equal(a.parcels, b.parcels)) {
     const schema = parcelSchema.array();

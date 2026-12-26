@@ -81,3 +81,13 @@ it("缺失净重和毛重不造数据，零重不回退", () => {
   expect(placementEstimate({ ...sample, ...r.pack }, builtin)).toBeUndefined();
   expect(resolvePack(product, { kg: 0 }, true).pack.kg).toBe(0);
 });
+
+it("包装尺寸冲突时保留已核实的重量，旧估算不能解锁，手填可恢复", () => {
+  const spec = { ...product, kg: 0.45 };
+  const conflict = ["l", "w", "h"] as const;
+  const partial = resolvePack(spec, { l: 8, approx: ["l"], w: 6 }, true, conflict);
+  expect(partial.pack).toEqual({ kg: 0.45, w: 6 });
+  expect(partial.missing).toEqual(["l", "h"]);
+  expect(partial.approx).toEqual([]);
+  expect(resolvePack(spec, { l: 8, w: 6, h: 2 }, true, conflict).missing).toEqual([]);
+});

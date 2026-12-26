@@ -82,6 +82,12 @@ export const settingsSchema = z.strictObject({
   rates: rateSchema.optional(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
+const forMarket = (market: Market) =>
+  settingsSchema.refine((s) => !s.rates || s.rates.delivery[0]?.market === market,
+    { path: ["rates"], message: "费率与当前站点不符" });
+export const marketSettings = {
+  US: forMarket("US"), DE: forMarket("DE"), UK: forMarket("UK"),
+};
 export const DEFAULT_RATES: Record<Market, { ocean: number; air: number }> = {
   US: { ocean: 25, air: 79 },
   DE: { ocean: 24, air: 46 },

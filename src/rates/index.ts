@@ -132,7 +132,8 @@ const euParcel = z.object({
     .array(z.tuple([pos, pos]))
     .min(1)
     .refine((a) => a.every(([g], i) => !i || g > a[i - 1][0])),
-});
+}).refine((p) => (p.tiers.at(-1)?.[0] ?? 0) >= Math.max(p.maxUnitG, p.maxDimG),
+  "包裹费表未覆盖最大计费重量");
 const euSelectedParcel = z.object({
   name: z.string().min(1),
   maxCm: triple,
@@ -264,7 +265,14 @@ export const rateSchema = z.strictObject({
     )
     .min(1)
     .refine(dates),
-});
+}).refine((rates) => {
+  const market = rates.delivery[0]?.market;
+  if (!market) return false;
+  const currency = MARKETS[market].currency;
+  return Object.values(rates).every((versions) =>
+    versions?.every((v) => v.market === market && v.currency === currency)
+  ) && rates.delivery.every((v) => (v.scheme === "eu") === (market !== "US"));
+}, "费表站点、币种或配送规则不一致");
 export type Rates = z.infer<typeof rateSchema>;
 export const builtin = rateSchema.parse(usData);
 export const builtins: Record<Market, Rates> = {

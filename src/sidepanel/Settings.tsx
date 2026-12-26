@@ -4,7 +4,7 @@ import { useState } from "react";
 import {
   channel,
   splitSettings,
-  settingsSchema,
+  marketSettings,
   type Settings,
   type Route,
 } from "../storage/model";
@@ -200,7 +200,7 @@ export function Preferences({
             const obj = JSON.parse(await f.text());
             if (config) {
               if (obj.market !== market || obj.version !== 1) throw Error();
-              const imported = settingsSchema.parse(obj.settings);
+              const imported = marketSettings[market].parse(obj.settings);
               await importCommon({
                 ...imported,
                 estimatePreferenceSet: imported.allowItemEstimate !== undefined,
@@ -209,7 +209,7 @@ export function Preferences({
               const parsedRates = rateSchema.parse(obj);
               if (ratesMarket(parsedRates) !== market) throw Error();
               const before = splitSettings(s).common;
-              const after = settingsSchema.parse({
+              const after = marketSettings[market].parse({
                 ...before,
                 rates: parsedRates,
               });

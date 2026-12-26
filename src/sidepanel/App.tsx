@@ -7,7 +7,7 @@ import { Worksheet } from "./Worksheet";
 import {
   defaults,
   settingsKey,
-  settingsSchema,
+  marketSettings,
   splitSettings,
   mergeSettings,
   parcelSchema,
@@ -100,7 +100,7 @@ export function App({ onClose }: { onClose?: () => void }) {
       .get([key, fxStoreKey])
       .then(async (data) => {
         if (!active) return;
-        const parsed = settingsSchema.safeParse(data[key] ?? defaults(market));
+        const parsed = marketSettings[market].safeParse(data[key] ?? defaults(market));
         if (parsed.success) {
           const upgraded = upgradeBuiltinRates(parsed.data, market);
           const local =
@@ -176,7 +176,7 @@ export function App({ onClose }: { onClose?: () => void }) {
   useEffect(
     () =>
       watch(key, (raw) => {
-        const p = settingsSchema.safeParse(raw ?? defaults(market));
+        const p = marketSettings[market].safeParse(raw ?? defaults(market));
         if (p.success) {
           committedCommon.current = p.data;
           update(p.data);
@@ -199,7 +199,7 @@ export function App({ onClose }: { onClose?: () => void }) {
     const { common, parcels } = splitSettings(v);
     update(common);
     setLocal({ key: parcelKey, rows: parcels });
-    const checked = settingsSchema.safeParse(v);
+    const checked = marketSettings[market].safeParse(v);
     if (!checked.success) {
       warn("尚未保存 · 请检查 " + checked.error.issues[0].path.join(" / "));
       return;

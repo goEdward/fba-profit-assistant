@@ -9,6 +9,8 @@ export function upgradeBuiltinRates(
   s: Settings,
   market: Market = "US",
 ): Settings {
+  // An initialized quote can legitimately match a previous default.
+  if (s.initialized) return s;
   const sea = s.routes.find((c) => c.id === "sea");
   const air = s.routes.find((c) => c.id === "air");
   if (

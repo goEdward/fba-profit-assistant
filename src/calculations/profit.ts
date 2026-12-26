@@ -76,6 +76,13 @@ export function platform(
   if (placement === undefined) throw Error("缺单件入库配置费，无费用请填 0");
   return { stock, placement };
 }
+export function taxRates(s: Settings, rates: Rates, itemVat?: number) {
+  const market = MARKETS[ratesMarket(rates)];
+  return {
+    vatRate: itemVat ?? s.vat ?? market.defaultVat,
+    dsfRate: s.dsf ?? market.defaultDsf,
+  };
+}
 export function quote(
   p: Input,
   s: Settings,
@@ -103,8 +110,7 @@ export function quote(
     ship.cost +
     (s.returns / 100) * s.loss;
   const us = stock.cost + placement + p.platform + p.coupon + p.marketing;
-  const vatRate = p.vat ?? s.vat ?? 0;
-  const dsfRate = s.dsf ?? 0;
+  const { vatRate, dsfRate } = taxRates(s, r, p.vat);
   const deliveryOpts =
     s.cep || opts?.allowPartial || opts?.sizeTier
       ? {

@@ -100,7 +100,10 @@ export async function writeChange(c: Change) {
   const key = settingsKey(market);
   if (c.type === "import")
     return local.set({
-      [key]: splitSettings(marketSettings[market].parse(c.common)).common,
+      [key]: {
+        ...splitSettings(marketSettings[market].parse(c.common)).common,
+        initialized: true,
+      },
     });
   const pk =
     c.type === "settings" && /^[A-Z0-9]{10}$/.test(c.sku)
@@ -123,6 +126,7 @@ export async function writeChange(c: Change) {
   if (!equal(a.common, b.common)) {
     const next = merge(current, a.common, b.common);
     next.routes = mergeRows(current.routes, a.common.routes, b.common.routes);
+    if (!equal(a.common.routes, b.common.routes)) next.initialized = true;
     changes[key] = marketSettings[market].parse(next);
   }
   if (pk && !equal(a.parcels, b.parcels)) {

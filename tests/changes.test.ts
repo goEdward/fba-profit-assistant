@@ -134,3 +134,26 @@ it("拒绝跨站混表、币种错配、缺档，导入失败不写入", async (
     vi.unstubAllGlobals();
   }
 });
+
+it("手填和导入的旧预设运价不被下次初始化覆盖", async () => {
+  const data: Record<string, unknown> = {};
+  vi.stubGlobal("chrome", { storage: { local: {
+    get: async () => structuredClone(data),
+    set: async (v: object) => { Object.assign(data, v); },
+  } } });
+  try {
+    const before = defaults("DE"), after = defaults("DE");
+    after.routes[0].perKg = 25;
+    after.routes[1].perKg = 50;
+    for (const change of [
+      { type: "settings", before, after, sku: "" } as const,
+      { type: "import", common: after } as const,
+    ]) {
+      await enqueue({ ...change, market: "DE" });
+      await enqueue({ type: "init", market: "DE", rates: { DE: { ocean: 24, air: 46 } } });
+      expect(data["config:DE"]).toMatchObject({ routes: after.routes });
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

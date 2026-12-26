@@ -249,6 +249,17 @@ activated();
 await wait(100);
 assert.equal(doc.querySelectorAll(".cards b")[0].textContent, "¥22.00");
 assert.equal(mass(), "0.32");
+// Site routes can be managed without saving any product in manual mode.
+w.chrome.tabs.query = async () => [];
+activated();
+await wait(120);
+click("设置");
+await wait(50);
+const count = data["config:US"].routes.length;
+click("＋ 海运");
+await wait(80);
+assert.equal(data["config:US"].routes.length, count + 1);
+assert(!("parcels:US:" in data));
 w.close();
 listing.window.close();
 console.log(

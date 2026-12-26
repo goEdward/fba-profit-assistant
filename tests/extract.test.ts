@@ -342,6 +342,10 @@ it("包装冲突在两种顺序均隔离，单位等价、隐藏行和净重不�
     expect(p.packageConflicts).toEqual(["l", "w", "h", "kg"]);
     expect(p.specs).toEqual({});
     expect(mergeRefreshedVariant(p, extract(doc(a))!).specs).toEqual({});
+    const empty = extract(doc(""))!;
+    expect(mergeRefreshedVariant(empty, p).packageConflicts).toEqual(p.packageConflicts);
+    // A later unambiguous live measurement supersedes a cached conflict.
+    expect(mergeRefreshedVariant(extract(doc(a))!, p).packageConflicts).toEqual([]);
   }
   const equivalent = bullet("Package Dimensions", "20.32 cm x 25.4 cm x 5.08 cm; 227 g");
   const valid = extract(doc(a + equivalent + "<div hidden>" + b + "</div>" + bullet("Item Weight", "1 oz")))!;

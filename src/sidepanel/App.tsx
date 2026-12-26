@@ -224,7 +224,7 @@ export function App({ onClose }: { onClose?: () => void }) {
         sku,
         market,
       },
-      parcelChanged ? (x?.verify ?? (async () => false)) : undefined,
+      sku && parcelChanged ? (x?.verify ?? (async () => false)) : undefined,
     )
       .then(() => {
         committedCommon.current = common;

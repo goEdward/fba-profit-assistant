@@ -425,6 +425,16 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
     expect(ukStd.cost).toBeCloseTo(cuFt * 0.76, 4);
   });
 
+  it("uses market tax defaults for blanks and preserves explicit zero", () => {
+    const s = { ...defaults("UK"), vat: undefined, dsf: undefined };
+    const q = quote(ukItem(), s, ukRates, s.routes[0], 9.2);
+    expect([q.vatRate, q.dsfRate]).toEqual([20, 2]);
+    const zero = quote(ukItem({ vat: 0 }), { ...s, dsf: 0 }, ukRates, s.routes[0], 9.2);
+    expect([zero.vatCost, zero.dsfCost]).toEqual([0, 0]);
+    const de = { ...defaults("DE"), vat: undefined };
+    expect(quote(deItem(), de, deRates, de.routes[0], 7.8).vatRate).toBe(19);
+  });
+
   it("calculates full DE & UK quotes with VAT, UK 2% DSF, zero placement, and breakEven", () => {
     expect(placementEstimate(deItem(), deRates)).toBeUndefined();
     expect(placementEstimate(ukItem(), ukRates)).toBeUndefined();
@@ -531,6 +541,9 @@ describe("DE/UK FBA delivery, referral, and storage engines", () => {
       ),
     };
     expect(upgradeBuiltinRates(oldDe, "DE").routes.map((r) => r.perKg)).toEqual([24, 46]);
+
+    const saved = { ...oldDe, initialized: true };
+    expect(upgradeBuiltinRates(saved, "DE")).toBe(saved);
 
     const oldUk = {
       ...defaults("UK"),

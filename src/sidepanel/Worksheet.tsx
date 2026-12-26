@@ -33,7 +33,7 @@ import {
   MARKETS,
   type Market,
 } from "../rates";
-import { quote, type Quote } from "../calculations/profit";
+import { quote, taxRates, type Quote } from "../calculations/profit";
 import { commission, delivery, storage, cents } from "../calculations/fees";
 import { freight } from "../calculations/freight";
 import { Num, Group, Copy } from "./controls";
@@ -460,18 +460,17 @@ export function Worksheet({
   )
     errors.add(storageResult.error);
   const stock = values.storage ?? storageResult?.v?.cost;
-  const vatRate = values.vat ?? s.vat ?? 0;
+  const { vatRate, dsfRate } = taxRates(s, r, values.vat);
   const vatCost =
-    active && vatRate > 0
+    active
       ? (cents(active.price - active.discount + active.shipping) * vatRate) /
         (100 + vatRate)
-      : 0;
-  const dsfRate = s.dsf ?? 0;
+      : undefined;
   const fbaAmount = values.fba ?? ship?.v?.total;
   const dsfCost =
-    dsfRate > 0 && referral !== undefined && fbaAmount !== undefined
+    referral !== undefined && fbaAmount !== undefined
       ? ((referral + fbaAmount) * dsfRate) / 100
-      : 0;
+      : undefined;
   const ad =
     values.adUnit ??
     (active &&

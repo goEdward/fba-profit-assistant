@@ -89,6 +89,11 @@ export function mergeRefreshedVariant(guarded: Product, fetched: Product) {
   const value: Product = {
     ...guarded,
     specs: { ...guarded.specs },
+    // A cached conflict matters only until the live page supplies that field.
+    packageConflicts: [...new Set([
+      ...guarded.packageConflicts,
+      ...fetched.packageConflicts.filter((k) => guarded.specs[k] === undefined),
+    ])],
     source: { ...guarded.source },
     notes: guarded.notes.filter((note) => !note.startsWith("变体切换")),
   };
